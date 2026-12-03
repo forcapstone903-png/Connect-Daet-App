@@ -424,7 +424,7 @@ export default function RegisterPage() {
                 </Link>
               </div>
               <div>
-                <VisitorBackButton className="justify-center" />
+                <VisitorBackButton className="justify-center" alwaysNavigateToFallback />
               </div>
             </div>
           </div>

@@ -6,7 +6,6 @@ import { useRouter } from 'next/navigation'
 import { loginUrlFor } from '@/lib/loginPrompt'
 import {
   ChevronLeft,
-  Bell,
   Bookmark,
   CalendarDays,
   Copy,
@@ -18,7 +17,6 @@ import {
   Share2,
   ShieldCheck,
   ThumbsDown,
-  UserRound,
   Users,
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
@@ -28,7 +26,6 @@ import { useRealtimeRefresh } from '@/lib/useRealtimeRefresh'
 import { notifyToast } from '@/lib/toast.mjs'
 import Comments from './Comments'
 import UserTopHeader from './UserTopHeader'
-import RealtimeStatus from './RealtimeStatus'
 import ShareRepost from './ShareRepost'
 
 function mediaUrl(value) {
@@ -544,7 +541,6 @@ export default function EventDetailsView({ eventId, userId: initialUserId = '', 
   )
   const eventStatus = event ? getEventStatus(event) : ''
   const eventRouteBase = backHref.startsWith('/info/user') ? '/info/user/events' : '/info/visitor/events'
-  const profileHref = userId ? `/info/user/profile/${encodeURIComponent(userId)}` : '/info/login'
   const parsedParticipantCount = event?.current_attendees == null || event.current_attendees === ''
     ? undefined
     : Number(event.current_attendees)
@@ -725,7 +721,7 @@ export default function EventDetailsView({ eventId, userId: initialUserId = '', 
         </button>
       </div>
       <div className="event-detail-engagement-group event-detail-engagement-end">
-        <button type="button" onClick={() => void toggleEventReaction('dislike')} disabled={reactionLoading} aria-label={reaction === 'dislike' ? 'Remove dislike' : 'Dislike event'} aria-pressed={reaction === 'dislike'} title="Dislike event">
+        <button type="button" onClick={() => void toggleEventReaction('dislike')} disabled={reactionLoading} aria-label={reaction === 'dislike' ? 'Remove dislike' : 'Dislike event'} aria-pressed={reaction === 'dislike'} title="Dislike event" className="event-detail-icon-only-action">
           <ThumbsDown className={reaction === 'dislike' ? 'fill-current text-sky-300' : ''} aria-hidden="true" />
         </button>
         <div className="relative" ref={optionsMenuRef}>
@@ -786,44 +782,16 @@ export default function EventDetailsView({ eventId, userId: initialUserId = '', 
           </Link>
         )}
       />
-      <div className="mx-auto max-w-[1080px] px-4 pt-2">
-        <RealtimeStatus status={realtime.connectionStatus} lastSuccessfulRefresh={realtime.lastSuccessfulRefresh} />
-      </div>
-      <header className="event-detail-header">
-        <div className="event-detail-header-inner">
+      <article className="event-detail-content">
+        <div className={`event-detail-cover${image ? '' : ' event-detail-cover-empty'}`}>
+          {image ? <img src={image} alt={event.title} /> : <CalendarDays className="h-12 w-12" aria-hidden="true" />}
           {eventRouteBase === '/info/user/events' && (
-            <button type="button" onClick={goBack} className="event-detail-back" aria-label="Go back">
+            <button type="button" onClick={goBack} className="event-detail-back event-detail-cover-back" aria-label="Go back">
               <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-              <span className="event-detail-back-label">Back</span>
+              <span>Back</span>
             </button>
           )}
-          <Link href={backHref} className="event-detail-brand">
-            <img src="/logo.png" alt="" />
-            <span>Connect Daet</span>
-          </Link>
-          <div className="event-detail-header-actions">
-            <Link href={userId ? '/info/user/notifications' : '/info/login'} className="event-detail-icon-button" aria-label="Notifications" title="Notifications">
-              <Bell className="h-4 w-4" aria-hidden="true" />
-            </Link>
-            <Link href={profileHref} className="event-detail-header-avatar" aria-label={userId ? 'Open your profile' : 'Sign in'}>
-              {currentUser?.profile_image_url
-                ? <img src={currentUser.profile_image_url} alt="" />
-                : <UserRound className="h-4 w-4" aria-hidden="true" />}
-            </Link>
-          </div>
         </div>
-      </header>
-
-      <article className="event-detail-content">
-        {image ? (
-          <div className="event-detail-cover">
-            <img src={image} alt={event.title} />
-          </div>
-        ) : (
-          <div className="event-detail-cover event-detail-cover-empty" aria-hidden="true">
-            <CalendarDays className="h-12 w-12" />
-          </div>
-        )}
 
         <div className="event-detail-body">
           <div className="event-detail-overview">
@@ -894,23 +862,18 @@ export default function EventDetailsView({ eventId, userId: initialUserId = '', 
                 </button>
               )}
 
-              <section className="event-detail-engagement event-detail-engagement-secondary" aria-label="Event interactions">
-                {userId ? renderEventEngagementActions(menuRef, true) : (
-                  <div className="event-detail-engagement-group">
-                    <button type="button" onClick={scrollToComments} aria-label={`View ${commentCount} comments`} title="Comments">
-                      <MessageCircle aria-hidden="true" /><span>{commentCount}</span>
-                    </button>
-                  </div>
-                )}
-              </section>
             </header>
           </div>
 
-          {userId && (
-            <section className="event-detail-engagement" aria-label="Event interactions">
-              {renderEventEngagementActions(menuRef)}
-            </section>
-          )}
+          <section className="event-detail-engagement" aria-label="Event interactions">
+            {userId ? renderEventEngagementActions(menuRef) : (
+              <div className="event-detail-engagement-group">
+                <button type="button" onClick={scrollToComments} aria-label={`View ${commentCount} comments`} title="Comments">
+                  <MessageCircle aria-hidden="true" /><span>{commentCount}</span>
+                </button>
+              </div>
+            )}
+          </section>
 
           <div className="event-detail-sections">
             {event.description && (

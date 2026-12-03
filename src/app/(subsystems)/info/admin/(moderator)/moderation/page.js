@@ -1108,15 +1108,15 @@ export default function AdminModerationPage() {
         <AdminPageHeader
           eyebrow="Trust & safety"
           title={activeTab === 'posts'
-            ? 'Post moderation'
+            ? 'Community Posts'
             : activeTab === 'inquiries'
-              ? 'Inquiry forum'
-              : 'Reports & restrictions'}
+              ? 'Inquiries'
+              : 'Reports & Restrictions'}
           description={activeTab === 'posts'
-            ? 'Review pending and flagged community posts.'
+            ? 'Review pending and flagged posts submitted by community members.'
             : activeTab === 'inquiries'
               ? 'Respond to open and in-progress community inquiries.'
-              : 'Review reports, account restrictions, appeals, and moderation history.'}
+              : 'Process reports, restrictions, appeals, safety rules, and moderation history.'}
           icon="moderation"
           meta={
             <>

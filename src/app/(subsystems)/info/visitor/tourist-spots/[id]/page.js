@@ -21,6 +21,7 @@ import {
   Phone,
   Share2,
   Star,
+  Images,
   X,
 } from 'lucide-react'
 import { getListingTypeLabel } from '@/lib/listings.mjs'
@@ -279,6 +280,7 @@ export default function TouristSpotDetailPage() {
   const images = useMemo(() => spot
     ? mediaItems(spot.featured_image, spot.gallery_images, spot.images)
     : [], [spot])
+  const gridImageCount = images.length >= 5 ? 4 : images.length
   const address = spot ? getAddress(spot) : ''
   // The column is entry_fee; entrance_fee is the older API alias.
   const entranceFee = spot ? optionalNumber(spot.entrance_fee ?? spot.entry_fee) : null
@@ -572,10 +574,20 @@ export default function TouristSpotDetailPage() {
 
               {images.length > 0 && <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:p-6">
                 <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-bold text-slate-900">Photos</h2><span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">{images.length} {images.length === 1 ? 'photo' : 'photos'}</span></div>
-                <div className="tourist-gallery">
-                  {images.slice(0, 5).map((image, index) => (
-                    <button type="button" key={`${image}-${index}`} onClick={() => setLightboxIndex(index)} aria-label={`Open photo ${index + 1} of ${images.length}`} className={`rounded-xl ${index === 0 ? 'is-featured' : ''}`}>
-                      <img src={image} alt={`${spot.name} photo ${index + 1}`} loading="lazy" />
+                <div className="tourist-gallery" data-image-count={gridImageCount}>
+                  {images.slice(0, gridImageCount).map((image, index) => (
+                    <button type="button" key={`${image}-${index}`} onClick={() => setLightboxIndex(index)} aria-label={`Open photo ${index + 1} of ${images.length}`} className="tourist-gallery-item">
+                      <span className="tourist-gallery-fallback" aria-hidden="true"><Camera size={24} /></span>
+                      <img
+                        src={image}
+                        alt={`${spot.name} photo ${index + 1}`}
+                        loading={index < 2 ? 'eager' : 'lazy'}
+                        onError={(event) => { event.currentTarget.style.display = 'none' }}
+                      />
+                      {images.length >= 5 && index === 3 && <span className="tourist-gallery-more" aria-label={`${images.length - 4} more photos`}>
+                        <Images size={22} aria-hidden="true" />
+                        <strong>+{images.length - 4} more</strong>
+                      </span>}
                     </button>
                   ))}
                 </div>

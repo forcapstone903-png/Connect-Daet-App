@@ -258,6 +258,22 @@ export default function UserNotificationsPage() {
     })
   }, [])
 
+  useEffect(() => {
+    const handleMarkAllRead = (event) => {
+      if (event.detail?.markAllRead !== true) return
+
+      setNotifications((previous) => {
+        const next = previous.map((item) => ({ ...item, is_read: true }))
+        syncUnreadBadge(next, 0)
+        return next
+      })
+      invalidateCache(notificationsCacheKey)
+    }
+
+    window.addEventListener('daet-notifications-updated', handleMarkAllRead)
+    return () => window.removeEventListener('daet-notifications-updated', handleMarkAllRead)
+  }, [notificationsCacheKey, syncUnreadBadge])
+
   const notifyUrgent = () => {
     if (typeof window === 'undefined' || !soundEnabledRef.current) return
 

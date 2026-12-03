@@ -5,14 +5,14 @@
 
 import { useMemo, useState } from 'react'
 import Link from 'next/link'
-import { CheckCircle2, ChevronLeft, RefreshCw } from 'lucide-react'
+import { CheckCircle2 } from 'lucide-react'
 import { useAlertFeed } from '@/lib/useAlertFeed'
 import AlertCard from './_components/AlertCard'
 import DeviceAlertsCard from './_components/DeviceAlertsCard'
 import VisitorBackButton from '@/app/(subsystems)/info/components/visitor/VisitorBackButton'
 
 export default function PublicAlertsPage() {
-  const { current, past, categories, loading, error, refresh, connectionStatus } = useAlertFeed({ channelName: 'visitor-alerts-page', limit: 100 })
+  const { current, past, categories, loading, error, connectionStatus } = useAlertFeed({ channelName: 'visitor-alerts-page', limit: 100 })
   const [category, setCategory] = useState('all')
   const [now] = useState(() => Date.now())
 
@@ -35,9 +35,6 @@ export default function PublicAlertsPage() {
           <p className="flex items-center gap-2 text-xs text-slate-500" aria-live="polite">
             <span className={`h-2 w-2 rounded-full ${connectionStatus === 'live' ? 'bg-emerald-500' : 'bg-slate-300'}`} aria-hidden="true" />
             {connectionStatus === 'live' ? 'Live updates on' : 'Checking for updates'}
-            <button type="button" onClick={() => { void refresh() }} className="inline-flex items-center gap-1 rounded-lg px-2 py-1 font-semibold text-slate-600 hover:bg-white" aria-label="Refresh alerts">
-              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />Refresh
-            </button>
           </p>
         </header>
 

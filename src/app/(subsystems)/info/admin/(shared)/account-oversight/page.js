@@ -379,6 +379,14 @@ export default function AccountOversightPage() {
                               Review suspension case
                             </Link>
                           ) : null}
+                          <Link
+                            href={`/info/user/profile/${encodeURIComponent(account.id)}`}
+                            className="font-semibold text-sky-700 underline decoration-sky-300 underline-offset-2 hover:text-sky-900"
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            View public profile
+                          </Link>
                           <button type="button" onClick={() => setHistoryAccount(account)} className="font-semibold text-slate-600 hover:text-slate-900">
                             Moderation history
                           </button>

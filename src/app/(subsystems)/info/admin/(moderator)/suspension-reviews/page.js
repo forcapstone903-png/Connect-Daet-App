@@ -54,7 +54,7 @@ export default function AdminSuspensionReviewsPage() {
   return (
     <AdminShell
       roleLabel="Moderator"
-      title="Account Suspension Reviews"
+      title="Suspension Appeals"
       description="Investigate suspension appeals and record an evidence-based decision."
       headerIcon="shield-check"
       actions={

@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Archive, Bookmark, Flag, Globe2, Link2, Lock, MoreHorizontal, Pencil, Send, Trash2, Users, X } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { trackUserActivity } from '@/lib/trackActivity'
@@ -20,6 +20,8 @@ export default function PostActionMenu({ isRepost = false, visibility = 'public'
   const buttonRef = useRef(null)
   const menuRef = useRef(null)
   const [open, setOpen] = useState(false)
+  const [menuPlacement, setMenuPlacement] = useState('above')
+  const [menuMaxHeight, setMenuMaxHeight] = useState(0)
   const [privacyOpen, setPrivacyOpen] = useState(false)
   const [savingPrivacy, setSavingPrivacy] = useState(false)
   const [privacyError, setPrivacyError] = useState('')
@@ -47,6 +49,36 @@ export default function PostActionMenu({ isRepost = false, visibility = 'public'
       document.removeEventListener('keydown', handleKey)
     }
   }, [open, privacyOpen])
+
+  useLayoutEffect(() => {
+    if (!open) return undefined
+
+    const positionMenu = () => {
+      const button = buttonRef.current
+      if (!button) return
+
+      const buttonRect = button.getBoundingClientRect()
+      const fixedHeaderBottom = Array.from(document.querySelectorAll('.usr-mobile-header, .usr-desktop-header'))
+        .reduce((bottom, header) => {
+          const rect = header.getBoundingClientRect()
+          return rect.height > 0 && rect.top <= 0 ? Math.max(bottom, rect.bottom) : bottom
+        }, 0)
+      const spaceAbove = Math.max(0, buttonRect.top - fixedHeaderBottom - 16)
+      const spaceBelow = Math.max(0, window.innerHeight - buttonRect.bottom - 16)
+      const placement = spaceAbove >= 120 ? 'above' : 'below'
+
+      setMenuPlacement(placement)
+      setMenuMaxHeight(Math.max(1, placement === 'above' ? spaceAbove : spaceBelow))
+    }
+
+    positionMenu()
+    window.addEventListener('resize', positionMenu)
+    window.addEventListener('scroll', positionMenu, true)
+    return () => {
+      window.removeEventListener('resize', positionMenu)
+      window.removeEventListener('scroll', positionMenu, true)
+    }
+  }, [open])
 
   const toggleMenu = () => setOpen((value) => !value)
   const chooseAction = (action) => {
@@ -171,7 +203,12 @@ export default function PostActionMenu({ isRepost = false, visibility = 'public'
       </button>
 
       {open && (
-        <div ref={menuRef} className="absolute right-0 top-full z-[120] mt-2 max-h-[calc(100vh-16px)] w-52 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-1.5 shadow-[0_18px_42px_rgba(15,23,42,0.18)]" role="menu">
+        <div
+          ref={menuRef}
+          className={`absolute right-0 z-[120] w-52 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-1.5 shadow-[0_18px_42px_rgba(15,23,42,0.18)] ${menuPlacement === 'above' ? 'bottom-full mb-2' : 'top-full mt-2'}`}
+          style={{ maxHeight: menuMaxHeight ? `${menuMaxHeight}px` : 'calc(100vh - 16px)' }}
+          role="menu"
+        >
           {onEdit && <button type="button" onClick={() => chooseAction(onEdit)} className="flex min-h-10 w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-800 hover:bg-slate-100" role="menuitem"><Pencil className="h-4 w-4 text-sky-600" />{isRepost ? 'Edit note' : 'Edit'}</button>}
           {isRepost && onRemoveNote && <button type="button" onClick={() => chooseAction(onRemoveNote)} className="flex min-h-10 w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-800 hover:bg-slate-100" role="menuitem"><X className="h-4 w-4 text-slate-500" />Remove note</button>}
           {onPrivacyChange && <button type="button" onClick={() => { setOpen(false); setPrivacyOpen(true) }} className="flex min-h-10 w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-xs font-semibold text-slate-800 hover:bg-slate-100" role="menuitem"><PrivacyIcon className="h-4 w-4 text-slate-600" />Edit Privacy</button>}

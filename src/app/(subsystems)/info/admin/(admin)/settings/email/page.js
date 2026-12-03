@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import SettingsShell from '../_components/SettingsShell';
+import SettingsShell from '@/app/(subsystems)/info/admin/(shared)/settings/_components/SettingsShell';
 import { DEFAULT_EMAIL_SETTINGS } from '@/lib/siteSettings.mjs';
 
 async function readJsonResponse(response) {

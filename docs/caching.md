@@ -49,8 +49,8 @@ Feature: Authenticated Home and For You feed
 Data fetched: Visible posts, reposts, editorial content, follow relationships, and viewer-specific recommendation signals
 Change frequency: Content and account activity may change at any time
 Visibility: User-specific; visibility is checked for the authenticated viewer
-Freshness: Fetch on page load; refresh after publishing a blog, on owner-post realtime changes, other subscribed content changes, and 30-second reconciliation while visible
-Stale behavior: Keep the last rendered feed during silent refresh; surface refresh errors without replacing it
+Freshness: Fetch the visibility-filtered community posts as soon as the authenticated dashboard opens and show them while editorial content and recommendations load; refresh after publishing a blog, on owner-post realtime changes, other subscribed content changes, and 30-second reconciliation while visible
+Stale behavior: Do not reuse feed data from another page load; keep the current rendered feed during silent refresh and surface refresh errors without replacing it
 Missing-cache behavior: No cache; fetch from the authenticated feed endpoints
 Invalidation trigger: No cache; realtime events or manual feed refresh trigger a new fetch
 Cache layer: None
@@ -58,8 +58,31 @@ Cache key: None
 TTL: None
 
 Offline behavior: Keep already-rendered feed content; refresh when the browser reconnects
-Security notes: Feed visibility is enforced by the authenticated feed endpoint; no user-specific feed data or recommendation signals are persisted
+Security notes: Community post visibility is enforced by the authenticated feed endpoint before early rendering; remaining content is filtered against current block relationships, and no user-specific feed data or recommendation signals are persisted
 Manual clear method: None; use pull-to-refresh to fetch the latest feed
+```
+
+## Authenticated Dashboard Spotlight
+
+The dashboard spotlight shows a moderator-selected or automatically popular
+place, upcoming event, and blog. It is refreshed from public content each time
+the authenticated dashboard loads.
+
+```text
+Feature: Authenticated dashboard spotlight
+Data fetched: Active places, upcoming approved events, approved published blogs, and moderator selections
+Change frequency: Moderators can change selections; public content can be edited, unpublished, or become past-due
+Visibility: Public content only; the management endpoint requires the moderation.manage permission
+Freshness: Fetch current spotlight content on dashboard load; no client or server cache
+Stale behavior: Do not render stale spotlight content after a failed request; show an explicit error and retry action
+Missing-cache behavior: No cache; fetch the authenticated endpoint directly
+Invalidation trigger: No cache; moderator saves take effect on the next dashboard request
+Cache layer: None
+Cache key: None
+TTL: None; API responses use private, no-store
+Offline behavior: Keep the rest of the dashboard usable; show a retry action for spotlight errors
+Security notes: The user endpoint checks the signed-in session and returns only active/public content; management writes are role-checked, validated against current publication state, and audited
+Manual clear method: None; reload the dashboard to fetch the latest spotlight
 ```
 
 ## Post timestamps
@@ -1059,11 +1082,13 @@ The dashboard's People, Stories, Places, and Events suggestions are ranked from
 the current database catalog and the signed-in user's selected interests and
 interactions. The recommendation endpoint does not cache its personalized
 response, so changed interests and a manual refresh take effect on the next
-request.
+request. People suggestions are shown only for accounts that share an interest
+with the viewer or have at least 10 followers; this keeps the set relevant
+without serving a stale popularity count.
 
 ```text
 Feature: Personalized dashboard recommendations
-Data fetched: Published stories and events, active tourist destinations, active people, selected interests, follows, blocks, reactions, favorites, views, dismissals, and destination ratings
+Data fetched: Published stories and events, active tourist destinations, active people and their public follower counts, selected interests, follows, blocks, reactions, favorites, views, dismissals, and destination ratings
 Change frequency: Catalog, profile interests, social relationships, and user interactions
 Visibility: User-specific recommendations; underlying content remains subject to publication and account-status filters
 Freshness: Fetch current database records on dashboard load and manual refresh

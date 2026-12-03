@@ -158,6 +158,8 @@ export async function GET(request) {
       const popularity = normalizePopularity(popularityByPerson.get(person.id) || 0, maxPeopleFollowers)
       return {
         ...person,
+        follower_count: popularityByPerson.get(person.id) || 0,
+        shares_interests: interest > 0,
         recommendationScore: scorePeople({ interests: interest, mutual, activity, popularity }),
         reason: mutualCounts.get(person.id)
           ? `${mutualCounts.get(person.id)} shared connection${mutualCounts.get(person.id) === 1 ? '' : 's'}`

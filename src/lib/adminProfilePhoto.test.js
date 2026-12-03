@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
-const accountPage = readFileSync(new URL('../app/(subsystems)/info/admin/account/page.js', import.meta.url), 'utf8')
+const accountPage = readFileSync(new URL('../app/(subsystems)/info/admin/(shared)/account/page.js', import.meta.url), 'utf8')
 const uploadRoute = readFileSync(new URL('../app/(subsystems)/info/api/upload/route.js', import.meta.url), 'utf8')
 const sidebar = readFileSync(new URL('../app/(subsystems)/info/components/AdminSidebar.js', import.meta.url), 'utf8')
 

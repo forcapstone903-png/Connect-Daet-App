@@ -8,6 +8,7 @@ import { usePathname, useRouter } from 'next/navigation'
 import { Archive, Bell, BellRing, CalendarDays, ChevronLeft, FilePenLine, Heart, LogOut, Mail, Menu, MessageCircle, MessageSquare, Megaphone, Search, Settings, ShieldAlert, Sparkles, Trophy, UserRound } from 'lucide-react'
 import { getStoredSessionObject } from '@/lib/authCookies'
 import { performLogout } from '@/lib/clientLogout'
+import { getCacheKey, invalidateCache } from '@/lib/cache'
 import ConfirmationModal from '@/app/(subsystems)/info/components/ConfirmationModal'
 import AppearanceSection from '@/app/(subsystems)/info/user/settings/_components/AppearanceSection'
 import MobileNav from '@/app/(subsystems)/info/components/user/MobileNav'
@@ -162,6 +163,7 @@ export default function UserTopHeader({
   const [loggingOut, setLoggingOut] = useState(false)
   const desktopProfileMenuRef = useRef(null)
   const desktopNotificationsRef = useRef(null)
+  const notificationCountRevisionRef = useRef(0)
   const desktopSearchInputRef = useRef(null)
   const appearanceTriggerRef = useRef(null)
   const appearanceDialogRef = useRef(null)
@@ -319,10 +321,11 @@ export default function UserTopHeader({
     let active = true
 
     const loadUnreadAlerts = async () => {
+      const requestRevision = notificationCountRevisionRef.current
       try {
         const response = await fetch('/info/api/notifications', { credentials: 'same-origin', cache: 'no-store' })
         const result = response.ok ? await response.json() : null
-        if (active && result?.success) {
+        if (active && requestRevision === notificationCountRevisionRef.current && result?.success) {
           const visibleUnreadCount = (result.notifications || []).filter((notification) => !notification.is_read).length
           const reportedUnreadCount = Number(result.unread_count)
           const unreadCount = result.unread_count != null && Number.isFinite(reportedUnreadCount)
@@ -342,7 +345,10 @@ export default function UserTopHeader({
         return
       }
       const count = Number(event?.detail?.unreadCount)
-      if (Number.isFinite(count)) setUnreadAlerts(count)
+      if (Number.isFinite(count)) {
+        notificationCountRevisionRef.current += 1
+        setUnreadAlerts(count)
+      }
       else void loadUnreadAlerts()
       if (desktopNotificationsOpen && !Number.isFinite(count)) {
         setDesktopNotificationsRefreshKey((key) => key + 1)
@@ -354,7 +360,10 @@ export default function UserTopHeader({
     const handleSharedCounts = (event) => {
       const alerts = Number(event?.detail?.unreadAlerts)
       const messages = Number(event?.detail?.unreadMessages)
-      if (Number.isFinite(alerts)) setUnreadAlerts(alerts)
+      if (Number.isFinite(alerts)) {
+        notificationCountRevisionRef.current += 1
+        setUnreadAlerts(alerts)
+      }
       if (Number.isFinite(messages)) setUnreadMessages(messages)
     }
     const handlePointsUpdate = (event) => {
@@ -373,8 +382,8 @@ export default function UserTopHeader({
     }
   }, [desktopNotificationsOpen])
 
-  const markAllDesktopNotificationsRead = async () => {
-    if (!unreadAlerts || markingAllNotificationsRead) return
+  const markAllDesktopNotificationsRead = async ({ force = false, refreshAfter = false } = {}) => {
+    if ((!force && !unreadAlerts) || markingAllNotificationsRead) return
     setMarkingAllNotificationsRead(true)
     setDesktopNotificationsError('')
     try {
@@ -388,11 +397,18 @@ export default function UserTopHeader({
       if (!response.ok || !result.success) {
         throw new Error(result.message || 'Unable to mark notifications as read.')
       }
+      const session = getStoredSessionObject()
+      const userId = session?.user_id || session?.id || session?.userId || session?.sub
+      if (userId) invalidateCache(getCacheKey('notifications', 'user', userId))
+      notificationCountRevisionRef.current += 1
       setDesktopNotifications((previous) => previous.map((item) => ({ ...item, is_read: true })))
       setUnreadAlerts(0)
       window.dispatchEvent(new CustomEvent('daet-notifications-updated', {
-        detail: { unreadCount: 0 },
+        detail: { unreadCount: 0, markAllRead: true },
       }))
+      if (refreshAfter || desktopNotificationsOpen) {
+        setDesktopNotificationsRefreshKey((key) => key + 1)
+      }
     } catch (error) {
       console.error('Mark all notifications read failed:', error)
       setDesktopNotificationsError('Could not update notifications. Please try again.')
@@ -406,6 +422,7 @@ export default function UserTopHeader({
 
     const controller = new AbortController()
     let active = true
+    const requestRevision = notificationCountRevisionRef.current
     const loadNotifications = async () => {
       setDesktopNotificationsLoading(true)
       setDesktopNotificationsError('')
@@ -420,7 +437,7 @@ export default function UserTopHeader({
           throw new Error(result.message || 'Unable to load notifications.')
         }
 
-        if (!active) return
+        if (!active || requestRevision !== notificationCountRevisionRef.current) return
         const notifications = Array.isArray(result.notifications) ? result.notifications : []
         setDesktopNotifications(notifications.slice(0, 5))
         const visibleUnreadCount = notifications.filter((notification) => !notification.is_read).length
@@ -430,11 +447,13 @@ export default function UserTopHeader({
           : visibleUnreadCount
         setUnreadAlerts(unreadCount)
       } catch (error) {
-        if (!active || error.name === 'AbortError') return
+        if (!active || requestRevision !== notificationCountRevisionRef.current || error.name === 'AbortError') return
         console.error('Desktop notifications fetch failed:', error)
         setDesktopNotificationsError('Notifications could not be loaded. Please try again.')
       } finally {
-        if (active) setDesktopNotificationsLoading(false)
+        if (active && requestRevision === notificationCountRevisionRef.current) {
+          setDesktopNotificationsLoading(false)
+        }
       }
     }
 
@@ -514,7 +533,7 @@ export default function UserTopHeader({
             <Menu className="h-5 w-5" />
           </button>
         )}
-        <Link href={homeHref} className="usr-press flex shrink-0 items-center gap-2">
+        <Link href={homeHref} className="usr-desktop-header-brand usr-press flex shrink-0 items-center gap-2">
           <img src="/logo.png" alt="" className="h-10 w-8 shrink-0 object-contain" />
           <span className="min-w-0 text-left">
             <span className="usr-desktop-header-brand-title block text-[20px] font-extrabold leading-none tracking-tight">
@@ -644,7 +663,13 @@ export default function UserTopHeader({
           <div className="relative" ref={desktopNotificationsRef}>
             <button
               type="button"
-              onClick={() => setDesktopNotificationsOpen((open) => !open)}
+              onClick={() => {
+                const shouldOpen = !desktopNotificationsOpen
+                setDesktopNotificationsOpen(shouldOpen)
+                if (shouldOpen) {
+                  void markAllDesktopNotificationsRead({ force: true, refreshAfter: true })
+                }
+              }}
               aria-haspopup="dialog"
               aria-expanded={desktopNotificationsOpen}
               aria-controls="desktop-notifications-popover"
@@ -680,7 +705,7 @@ export default function UserTopHeader({
                     )}
                     <button
                       type="button"
-                      onClick={markAllDesktopNotificationsRead}
+                      onClick={() => void markAllDesktopNotificationsRead()}
                       disabled={!unreadAlerts || markingAllNotificationsRead}
                       className="text-[11px] font-semibold text-sky-300 underline underline-offset-2 disabled:cursor-not-allowed disabled:opacity-40"
                     >

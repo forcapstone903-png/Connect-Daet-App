@@ -1,8 +1,8 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import SettingsShell from '../_components/SettingsShell';
-import BackupSchedulingPanel from '../_components/BackupSchedulingPanel';
+import SettingsShell from '@/app/(subsystems)/info/admin/(shared)/settings/_components/SettingsShell';
+import BackupSchedulingPanel from '@/app/(subsystems)/info/admin/(shared)/settings/_components/BackupSchedulingPanel';
 
 const MAINTENANCE_API = '/info/api/admin/settings/maintenance';
 const DEFAULT_MESSAGE = 'We are currently performing scheduled maintenance. Please check back soon.';

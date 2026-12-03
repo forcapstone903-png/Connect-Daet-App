@@ -2,13 +2,13 @@
 
 import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
+import Image from 'next/image'
+import sidebarBackground from '@/app/(subsystems)/info/assets/images/rename_sidebar.png'
 import { usePathname } from 'next/navigation'
-import { Bell, Bookmark, CalendarDays, CircleHelp, Home, LogOut, MessageCircle, Plus, PlusCircle, Search, Settings, Siren, Trophy, UserRound } from 'lucide-react'
+import { Bookmark, CalendarDays, CircleHelp, FilePenLine, Home, MessageCircle, Newspaper, Plus, PlusCircle, Search, Trophy, UserRound } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { getStoredSessionObject } from '@/lib/authCookies'
-import { performLogout } from '@/lib/clientLogout'
 import { useRealtimeRefresh } from '@/lib/useRealtimeRefresh'
-import ConfirmationModal from '@/app/(subsystems)/info/components/ConfirmationModal'
 import { useUserSettings } from '@/components/UserSettingsProvider'
 import { getActiveNavigationHref } from '@/lib/routeMatching.mjs'
 
@@ -35,27 +35,54 @@ function readStoredIdentity() {
   }
 }
 
-function getNavInitials(name = '') {
-  return (name || 'T').split(' ').slice(0, 2).map((part) => part[0]?.toUpperCase() || '').join('') || 'T'
-}
-
-const navItems = [
-  { href: '/info/user/blogs/new', labelKey: 'common.createPost', icon: PlusCircle, exact: true },
-  { href: '/info/user/dashboard', labelKey: 'common.home', icon: Home, exact: true },
-  { href: '/info/user/profile', labelKey: 'common.profile', icon: UserRound },
-  { href: '/info/user/dashboard#faq-heading', label: 'Frequently asked questions', icon: CircleHelp },
-  { href: '/info/user/saved', labelKey: 'common.saved', icon: Bookmark },
-  { href: '/info/visitor/alerts', labelKey: 'common.alerts', icon: Siren },
-  { href: '/info/user/rewards', labelKey: 'common.rewards', icon: Trophy },
+const navigationSections = [
+  {
+    id: 'overview',
+    labelKey: 'navigation.section.overview',
+    items: [
+      { href: '/info/user/dashboard', labelKey: 'common.home', icon: Home, exact: true },
+    ],
+  },
+  {
+    id: 'my-content',
+    labelKey: 'navigation.section.myContent',
+    items: [
+      { href: '/info/user/drafts', labelKey: 'common.drafts', icon: FilePenLine },
+      { href: '/info/user/events/calendar', labelKey: 'common.eventCalendar', icon: CalendarDays },
+      { href: '/info/user/blog-submissions', labelKey: 'common.myBlogPosts', icon: Newspaper },
+    ],
+  },
+  {
+    id: 'community',
+    labelKey: 'navigation.section.community',
+    items: [
+      { href: '/info/user/blogs/new', labelKey: 'common.createPost', icon: PlusCircle, exact: true },
+      { href: '/info/user/messaging', labelKey: 'common.messages', icon: MessageCircle, badgeKey: 'unreadMessages' },
+    ],
+  },
+  {
+    id: 'activity',
+    labelKey: 'navigation.section.activity',
+    items: [
+      { href: '/info/user/saved', labelKey: 'common.saved', icon: Bookmark },
+      { href: '/info/user/rewards', labelKey: 'common.rewards', icon: Trophy, badgeKey: 'points' },
+    ],
+  },
+  {
+    id: 'account',
+    labelKey: 'navigation.section.account',
+    items: [
+      { href: '/info/user/profile', labelKey: 'common.profile', icon: UserRound },
+      { href: '/info/user/dashboard#faq-heading', label: 'Frequently asked questions', icon: CircleHelp },
+    ],
+  },
 ]
+const navItems = navigationSections.flatMap((section) => section.items.filter((item) => !item.href.includes('#')))
 
 export default function MobileNav({ mobileOnly = false }) {
   const { t } = useUserSettings()
   const pathname = usePathname()
-  const activeSidebarHref = getActiveNavigationHref(pathname, [
-    ...navItems,
-    { href: '/info/user/notifications', exact: true },
-  ])
+  const activeSidebarHref = getActiveNavigationHref(pathname, navItems)
   const [unreadAlerts, setUnreadAlerts] = useState(0)
   const [unreadMessages, setUnreadMessages] = useState(0)
   const [commentsSheetOpen, setCommentsSheetOpen] = useState(false)
@@ -71,10 +98,7 @@ export default function MobileNav({ mobileOnly = false }) {
   const [userAvatarUrl, setUserAvatarUrl] = useState('')
   const [userPoints, setUserPoints] = useState(() => Number(getStoredSessionObject()?.points) || 0)
   const [notificationUserId] = useState(() => readStoredUserId())
-  const [showProfileMenu, setShowProfileMenu] = useState(false)
-  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false)
-  const [loggingOut, setLoggingOut] = useState(false)
-  const profileMenuRef = useRef(null)
+  const notificationCountRevisionRef = useRef(0)
   const mobileDrawerRef = useRef(null)
   const notificationRealtime = useRealtimeRefresh({
     channelName: `navigation-realtime-${notificationUserId || 'uninitialized'}`,
@@ -287,6 +311,7 @@ export default function MobileNav({ mobileOnly = false }) {
     let active = true
 
     const loadUnreadAlerts = async () => {
+      const requestRevision = notificationCountRevisionRef.current
       try {
         const [notificationsResponse, messagesResponse] = await Promise.all([
           fetch('/info/api/notifications', { credentials: 'same-origin', cache: 'no-store' }),
@@ -306,7 +331,7 @@ export default function MobileNav({ mobileOnly = false }) {
           throw new Error(notificationsResult?.message || 'Notification refresh failed.')
         }
         const messagesResult = messagesResponse.ok ? await messagesResponse.json() : null
-        if (active) {
+        if (active && requestRevision === notificationCountRevisionRef.current) {
           const notifications = Array.isArray(notificationsResult.notifications) ? notificationsResult.notifications : []
           const visibleUnreadCount = notifications.filter((notification) => !notification.is_read).length
           const reportedUnreadCount = Number(notificationsResult.unread_count)
@@ -336,6 +361,7 @@ export default function MobileNav({ mobileOnly = false }) {
       const detailUnreadCount = Number(event?.detail?.unreadCount)
 
       if (Number.isFinite(detailUnreadCount)) {
+        notificationCountRevisionRef.current += 1
         setUnreadAlerts(detailUnreadCount)
         return
       }
@@ -367,17 +393,6 @@ export default function MobileNav({ mobileOnly = false }) {
     window.dispatchEvent(new CustomEvent('daet-user-points-updated', { detail: { points: userPoints } }))
   }, [userPoints])
 
-  useEffect(() => {
-    if (!showProfileMenu) return undefined
-    const handleClickOutside = (event) => {
-      if (profileMenuRef.current && !profileMenuRef.current.contains(event.target)) setShowProfileMenu(false)
-    }
-    document.addEventListener('mousedown', handleClickOutside)
-    return () => document.removeEventListener('mousedown', handleClickOutside)
-  }, [showProfileMenu])
-
-  const getInitials = (name = '') => getNavInitials(name)
-
   const closeNavigationAfterSelection = () => {
     setMobileDrawerOpen(false)
   }
@@ -391,23 +406,57 @@ export default function MobileNav({ mobileOnly = false }) {
     { href: '/info/user/profile', label: t('common.profile'), icon: UserRound },
   ]
   const activeMobileHref = getActiveNavigationHref(pathname, mobileNavigationItems)
+  const renderNavigationSections = (variant, onNavigate) => navigationSections.map((section) => {
+    const items = variant === 'desktop'
+      ? section.items.filter((item) => item.href !== '/info/user/profile')
+      : section.items
 
-  const openLogoutConfirm = () => {
-    setMobileDrawerOpen(false)
-    setShowProfileMenu(false)
-    setShowLogoutConfirm(true)
-  }
-
-  const confirmLogout = async () => {
-    setLoggingOut(true)
-    try {
-      await performLogout()
-    } catch (error) {
-      console.error('Logout failed:', error)
-    } finally {
-      window.location.assign('/info/login')
-    }
-  }
+    return (
+      <section
+        key={section.id}
+        className={`usr-navigation-section usr-navigation-section-${section.id}`}
+        aria-labelledby={`user-navigation-${variant}-${section.id}`}
+      >
+        <h2 id={`user-navigation-${variant}-${section.id}`} className="usr-navigation-section-heading">
+          {t(section.labelKey)}
+        </h2>
+        <div className="usr-navigation-section-links">
+          {items.map(({ href, label, labelKey, icon: Icon, badgeKey }) => {
+            const isActive = !href.includes('#') && activeSidebarHref === href
+            const badge = badgeKey === 'unreadMessages'
+              ? unreadMessages
+              : badgeKey === 'unreadAlerts'
+                ? unreadAlerts
+                : badgeKey === 'points'
+                  ? userPoints
+                  : 0
+            return (
+              <Link
+                key={href}
+                href={href}
+                onClick={onNavigate}
+                aria-current={isActive ? 'page' : undefined}
+                className={`usr-press ${variant === 'drawer' ? 'usr-navigation-drawer-link' : 'usr-desktop-nav-link'}${isActive ? ' is-active' : ''}`}
+              >
+                <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate">{label || t(labelKey)}</span>
+                {badge > 0 && (
+                  <span
+                    className={badgeKey === 'points' ? 'usr-navigation-points' : 'usr-navigation-badge'}
+                    aria-label={badgeKey === 'points'
+                      ? `${badge} points`
+                      : `${badge} unread ${badgeKey === 'unreadAlerts' ? 'alerts' : 'messages'}`}
+                  >
+                    {badgeKey === 'points' ? `${badge.toLocaleString()} pts` : badge > 99 ? '99+' : badge}
+                  </span>
+                )}
+              </Link>
+            )
+          })}
+        </div>
+      </section>
+    )
+  })
 
   return (
     <>
@@ -437,106 +486,36 @@ export default function MobileNav({ mobileOnly = false }) {
           })}
         </nav>
       )}
-      {!mobileOnly && <aside aria-label="Primary navigation" className={`usr-desktop-sidebar fixed left-0 z-40 hidden w-[302px] flex-col border-r border-slate-700 bg-[#111d2e] text-white shadow-[6px_0_24px_rgba(15,23,42,0.12)] lg:flex lg:top-16 lg:bottom-0${desktopNavigationCollapsed ? ' lg:hidden' : ''}`}>
-        <nav aria-label="Main" className="flex-1 space-y-1 px-3 py-5">
-          {navItems.map(({ href, labelKey, label, icon: Icon }) => {
-            const isActive = activeSidebarHref === href
-            return (
-              <Link
-                key={href}
-                href={href}
-                aria-current={isActive ? 'page' : undefined}
-                className={`usr-press flex min-h-12 items-center gap-3 rounded-xl px-3 text-sm font-semibold transition ${
-                  isActive ? 'bg-white/10 text-sky-300' : 'text-slate-300 hover:bg-white/10 hover:text-white'
-                }`}
-              >
-                <Icon className="h-5 w-5 shrink-0" />
-                <span className="flex-1">{label || t(labelKey)}</span>
-                {labelKey === 'common.rewards' && (
-                  <span className="shrink-0 rounded-full bg-blue-600 px-2 py-1 text-[10px] font-bold text-white" aria-label={`${userPoints} points`}>
-                    {userPoints.toLocaleString()} pts
-                  </span>
-                )}
-              </Link>
-            )
-          })}
-        </nav>
-        <div className="border-t border-slate-700 p-3">
-          <Link
-            href="/info/user/notifications"
-            aria-current={activeSidebarHref === '/info/user/notifications' ? 'page' : undefined}
-            className={`usr-press mb-2 flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm font-semibold transition ${
-              activeSidebarHref === '/info/user/notifications'
-                ? 'bg-white/10 text-sky-300'
-                : 'text-slate-300 hover:bg-white/10 hover:text-white'
-            }`}
-          >
-            <Bell className="h-5 w-5 shrink-0" />
-            <span className="flex-1">{t('common.notifications')}</span>
-            {unreadAlerts > 0 && (
-              <span className="usr-badge flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold leading-none text-white">
-                {unreadAlerts > 9 ? '9+' : unreadAlerts}
-              </span>
-            )}
-          </Link>
-          <div className="relative" ref={profileMenuRef}>
-            <button type="button" onClick={() => setShowProfileMenu((open) => !open)} aria-haspopup="menu" aria-expanded={showProfileMenu} aria-label="Account menu" className="usr-press flex min-h-12 w-full items-center gap-3 rounded-xl px-2 text-left text-slate-200 transition hover:bg-white/10 hover:text-white">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-sky-100 text-xs font-bold text-sky-700">
-                {userAvatarUrl ? <img src={userAvatarUrl} alt="" className="h-full w-full object-cover" /> : (userName ? getInitials(userName) : <UserRound className="h-4 w-4" aria-hidden="true" />)}
-              </span>
-              <span className="min-w-0 flex-1 truncate text-sm font-semibold">{userName || t('common.profile')}</span>
-              <Settings className="h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
-            </button>
-            {showProfileMenu && (
-              <div role="menu" className="usr-pop-in absolute bottom-[calc(100%+0.5rem)] left-0 z-50 w-full overflow-hidden rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl">
-                <Link role="menuitem" href="/info/user/profile" onClick={() => setShowProfileMenu(false)} className="flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"><UserRound className="h-4 w-4" aria-hidden="true" />{t('common.profile')}</Link>
-                <Link role="menuitem" href="/info/user/events/calendar" onClick={() => setShowProfileMenu(false)} className="flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"><CalendarDays className="h-4 w-4" aria-hidden="true" />Event Calendar</Link>
-                <Link role="menuitem" href="/info/user/settings" onClick={() => setShowProfileMenu(false)} className="flex items-center gap-2 rounded-lg px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"><Settings className="h-4 w-4" aria-hidden="true" />{t('common.settings')}</Link>
-                <div className="my-1 border-t border-slate-100" role="separator" />
-                <button role="menuitem" type="button" onClick={openLogoutConfirm} className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-red-600 hover:bg-red-50"><LogOut className="h-4 w-4" aria-hidden="true" />{t('common.logOut')}</button>
-              </div>
-            )}
-          </div>
+      {!mobileOnly && <aside aria-label="Primary navigation" className={`usr-desktop-sidebar fixed left-0 z-40 hidden w-[var(--user-sidebar-width)] flex-col border-r border-slate-700 bg-[#111d2e] text-white shadow-[6px_0_24px_rgba(15,23,42,0.12)] lg:flex lg:top-0 lg:bottom-0${desktopNavigationCollapsed ? ' lg:hidden' : ''}`}>
+        <div className="usr-desktop-sidebar-scenic" aria-hidden="true">
+          <Image
+            src={sidebarBackground}
+            alt=""
+            fill
+            sizes="250px"
+            loading="eager"
+            quality={75}
+            className="usr-desktop-sidebar-scenic-image"
+          />
+          <div className="usr-desktop-sidebar-scenic-overlay" />
         </div>
+        <Link href="/info/user/dashboard" className="usr-desktop-sidebar-brand flex min-h-[78px] items-center gap-3 border-b border-white/10 px-5">
+          <Image src="/logo.png" alt="" width={80} height={80} sizes="40px" className="h-10 w-10 shrink-0 rounded-full object-contain" />
+          <span className="min-w-0">
+            <span className="block text-base font-extrabold leading-tight text-white">Connect Daet</span>
+            <span className="mt-1 block text-[10px] font-medium tracking-wide text-blue-100/80">Discover · Share · Belong</span>
+          </span>
+        </Link>
+        <nav aria-label="Main" className="usr-desktop-sidebar-nav min-h-0 flex-1 overflow-y-auto px-3 py-4">
+          {renderNavigationSections('desktop', undefined)}
+        </nav>
       </aside>}
-      <ConfirmationModal
-        isOpen={showLogoutConfirm}
-        title={t('common.confirmLogout')}
-        message={t('common.confirmLogoutMessage')}
-        confirmText={loggingOut ? t('common.loggingOut') : t('common.ok')}
-        cancelText={t('common.cancel')}
-        isDangerous
-        hideNavigation
-        onConfirm={confirmLogout}
-        onCancel={() => setShowLogoutConfirm(false)}
-      />
       {!commentsSheetOpen && mobileDrawerOpen && (
         <div className="usr-navigation-drawer-overlay fixed inset-x-0 bottom-0 top-[100px] z-40 lg:hidden">
           <button type="button" aria-label="Close navigation" onClick={() => setMobileDrawerOpen(false)} className="usr-navigation-drawer-backdrop absolute inset-0 h-full w-full bg-transparent" />
           <aside ref={mobileDrawerRef} aria-label="Primary navigation" className="usr-navigation-drawer absolute inset-0 flex w-full flex-col border-0 bg-[#111d2e] text-white shadow-none">
-            <nav aria-label="Main" className="usr-navigation-drawer-nav flex-1 space-y-[7px] overflow-y-auto">
-              {navItems.map(({ href, labelKey, label, icon: Icon }) => {
-                const isActive = activeSidebarHref === href
-                return (
-                  <Link
-                    key={href}
-                    href={href}
-                    onClick={closeNavigationAfterSelection}
-                    aria-current={isActive ? 'page' : undefined}
-                    className={`usr-press usr-navigation-drawer-link flex items-center text-left transition ${
-                      isActive ? 'font-semibold' : ''
-                    }`}
-                  >
-                    <Icon className="h-5 w-5 shrink-0" />
-                    <span className="flex-1 text-sm">{label || t(labelKey)}</span>
-                    {labelKey === 'common.rewards' && (
-                      <span className="shrink-0 rounded-full bg-blue-600 px-2 py-1 text-[10px] font-bold text-white" aria-label={`${userPoints} points`}>
-                        {userPoints.toLocaleString()} pts
-                      </span>
-                    )}
-                  </Link>
-                )
-              })}
+            <nav aria-label="Main" className="usr-navigation-drawer-nav flex-1 overflow-y-auto">
+              {renderNavigationSections('drawer', closeNavigationAfterSelection)}
               <section aria-labelledby="mobile-following-heading" className="usr-navigation-following">
                 <h2 id="mobile-following-heading" className="text-lg font-semibold text-slate-400">
                   {t('common.following')}

@@ -1,4 +1,4 @@
-import { Inter } from 'next/font/google'
+import { Plus_Jakarta_Sans } from 'next/font/google'
 import './globals.css'
 import CookieConsent from '@/components/CookieConsent'
 import PushNotificationPrompt from '@/components/PushNotificationPrompt'
@@ -9,7 +9,12 @@ import UserSettingsProvider from '@/components/UserSettingsProvider'
 import { InlineScript } from '@/app/(subsystems)/info/components/InlineScript'
 import { THEME_BOOTSTRAP_SCRIPT } from '@/lib/themeBootstrap'
 
-const inter = Inter({ subsets: ['latin'] })
+const plusJakartaSans = Plus_Jakarta_Sans({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700'],
+  variable: '--font-jakarta-sans',
+  display: 'swap',
+})
 
 export const metadata = {
   title: 'Connect Daet',
@@ -31,7 +36,7 @@ export const viewport = {
 export default function RootLayout({ children }) {
   return (
     <html lang="en" data-scroll-behavior="smooth" suppressHydrationWarning>
-      <body className={inter.className}>
+      <body className={plusJakartaSans.variable}>
         {/* Inline (not next/script) so the browser runs it synchronously while
             parsing the HTML, before the first paint, so saved preferences
             never flash. See InlineScript for why the tag is inert on the

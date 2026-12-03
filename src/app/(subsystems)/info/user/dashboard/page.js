@@ -11,6 +11,7 @@
 
 import { Fragment } from 'react'
 import Link from 'next/link'
+import Image from 'next/image'
 import { useRouter } from 'next/navigation'
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -47,6 +48,7 @@ import { getAuthorDisplayName } from '@/lib/userSocialDisplay'
 import { buildRepostFeedItem } from '@/lib/repostIdentity'
 import { isOwnOriginalPost } from '@/lib/postOwnership'
 import SocialActionBar from '@/app/(subsystems)/info/components/user/SocialActionBar'
+import { SpotlightCarousel } from '@/app/(subsystems)/info/components/user/DashboardSpotlight'
 import QuoteRepostCard from '@/app/(subsystems)/info/components/user/QuoteRepostCard'
 import PostActionMenu from '@/app/(subsystems)/info/components/user/PostActionMenu'
 import Comments from '@/app/(subsystems)/info/components/user/Comments'
@@ -58,6 +60,7 @@ import PostTimestamp from '@/app/(subsystems)/info/components/user/PostTimestamp
 import DaetWeatherCard from '@/app/(subsystems)/info/components/user/DaetWeatherCard'
 import ConfirmationModal from '@/app/(subsystems)/info/components/ConfirmationModal'
 import { buildRecommendationProfile, FEED_RECOMMENDATION_DEFAULTS, getDaetDateString, isUpcomingEvent, rankFeedItems } from '@/lib/feedRecommendationEngine'
+import { isEligiblePeopleSuggestion } from '@/lib/personalizedRecommendationScoring.mjs'
 import { normalizeUserInterests } from '@/lib/userInterests'
 import { getAnnouncementPinExpiry, getPinnedAnnouncement, isHiddenByFeedPreferences, prioritizeNewestCommunityPost, prioritizeOwnerFeedItems, prioritizePinnedFeedItems } from '@/lib/feedOrdering'
 import { trackUserActivity } from '@/lib/trackActivity'
@@ -218,7 +221,11 @@ export default function UserDashboardPage() {
   const [followedSuggestions, setFollowedSuggestions] = useState(() => new Set())
   const [pendingSuggestedFollows, setPendingSuggestedFollows] = useState(() => new Set())
   const [followingUserIds, setFollowingUserIds] = useState(() => new Set())
-  const [peopleRecommendationVisibility, setPeopleRecommendationVisibility] = useState({ visible: new Set(), mutual: new Map() })
+  const [peopleRecommendationVisibility, setPeopleRecommendationVisibility] = useState({
+    visible: new Set(),
+    mutual: new Map(),
+    followerCounts: new Map(),
+  })
   const [personalizedRecommendations, setPersonalizedRecommendations] = useState({ people: [], stories: [], places: [], events: [] })
   const [recommendationsLoading, setRecommendationsLoading] = useState(false)
   const [recommendationsError, setRecommendationsError] = useState('')
@@ -693,6 +700,12 @@ export default function UserDashboardPage() {
     const mutualPeopleRanks = peopleRecommendationVisibility.key === peopleRecommendationKey
       ? peopleRecommendationVisibility.mutual
       : new Map()
+    const hasSuggestionSignal = (person) => isEligiblePeopleSuggestion({
+      shares_interests: person.shares_interests,
+      follower_count: person.follower_count
+        ?? person.followers_count
+        ?? peopleRecommendationVisibility.followerCounts.get(person.id),
+    })
     rankedItems.forEach((item) => {
       const author = item.author
       if (!author?.id
@@ -706,11 +719,15 @@ export default function UserDashboardPage() {
       const current = peopleByAuthor.get(author.id)
       if (!current || score > current.score) peopleByAuthor.set(author.id, { author, score })
     })
-    const suggestedPeople = personalizedRecommendations.people.length
-      ? personalizedRecommendations.people.filter((person) =>
-        !followingUserIds.has(person.id) && !followedSuggestions.has(person.id)
-      ).slice(0, 3)
+    const eligiblePersonalizedPeople = personalizedRecommendations.people.filter((person) =>
+      !followingUserIds.has(person.id)
+      && !followedSuggestions.has(person.id)
+      && hasSuggestionSignal(person)
+    )
+    const suggestedPeople = eligiblePersonalizedPeople.length
+      ? eligiblePersonalizedPeople.slice(0, 3)
       : [...peopleByAuthor.values()]
+        .filter(({ author }) => hasSuggestionSignal(author))
         .sort((left, right) => right.score - left.score)
         .slice(0, 3)
         .map(({ author }) => author)
@@ -752,6 +769,7 @@ export default function UserDashboardPage() {
           key: peopleRecommendationKey,
           visible: new Set(result.visible_user_ids || []),
           mutual: new Map(mutualFollowerIds.map((id, index) => [id, 1 - index / mutualFollowerIds.length])),
+          followerCounts: new Map(Object.entries(result.follower_counts || {}).map(([id, count]) => [id, Number(count)])),
         })
       } catch (recommendationError) {
         console.error('People recommendation lookup failed:', recommendationError)
@@ -759,6 +777,7 @@ export default function UserDashboardPage() {
           key: peopleRecommendationKey,
           visible: new Set(),
           mutual: new Map(),
+          followerCounts: new Map(),
         })
       }
     }
@@ -1097,28 +1116,24 @@ export default function UserDashboardPage() {
       try {
         const cookieSession = getAuthCookieFromDocument()
         setSuspendedLimitedAccess(cookieSession?.suspended_limited_access === true)
-        const {
-          data: { session },
-          error: sessionError,
-        } = await supabase.auth.getSession()
+        const cookieUserId = cookieSession?.user_id || cookieSession?.id || cookieSession?.sub || cookieSession?.userId
+        let activeSession = cookieUserId ? {
+          user: {
+            id: cookieUserId,
+            email: cookieSession?.user_email || cookieSession?.email || '',
+            user_metadata: {
+              full_name: cookieSession?.user_name || cookieSession?.full_name || cookieSession?.name || '',
+            },
+          },
+        } : null
 
-        if (sessionError) throw sessionError
-
-        let activeSession = session
-
-        if (!activeSession?.user) {
-          const cookieUserId = cookieSession?.user_id || cookieSession?.id || cookieSession?.sub || cookieSession?.userId
-          if (cookieUserId) {
-            activeSession = {
-              user: {
-                id: cookieUserId,
-                email: cookieSession?.user_email || cookieSession?.email || '',
-                user_metadata: {
-                  full_name: cookieSession?.user_name || cookieSession?.full_name || cookieSession?.name || '',
-                },
-              },
-            }
-          }
+        if (!activeSession) {
+          const {
+            data: { session },
+            error: sessionError,
+          } = await supabase.auth.getSession()
+          if (sessionError) throw sessionError
+          activeSession = session
         }
 
         if (!activeSession?.user) {
@@ -1208,7 +1223,9 @@ export default function UserDashboardPage() {
               })
               const result = await response.json().catch(() => ({}))
               if (!response.ok || !result.success) {
-                throw new Error(result.message || `Unable to load saved items (${response.status}).`)
+                const error = new Error(result.message || `Unable to load saved items (${response.status}).`)
+                error.status = response.status
+                throw error
               }
               if (!Array.isArray(result.favorites) || !Number.isInteger(result.pagination?.pages)) {
                 throw new Error('The saved items response is invalid.')
@@ -1234,7 +1251,11 @@ export default function UserDashboardPage() {
               .select('content_type, content_id, reaction_type, created_at')
               .eq('user_id', currentUserId)
               .limit(100),
-            loadFavorites(),
+            loadFavorites().catch((error) => {
+              if (error.status !== 503) throw error
+              console.warn('Saved-item personalization is temporarily unavailable:', error.message)
+              return null
+            }),
             supabase
               .from(TABLES.FEED_PREFERENCES)
               .select('preferred_categories')
@@ -1243,7 +1264,7 @@ export default function UserDashboardPage() {
           ])
 
           if (!isMounted) return
-          const favorites = (favoriteResult.data || []).map((favorite) => ({
+          const favorites = (favoriteResult?.data || []).map((favorite) => ({
             ...favorite,
             item_type: favoriteTypeToFeedType(favorite.item_type),
           }))
@@ -1251,7 +1272,9 @@ export default function UserDashboardPage() {
             `${reaction.content_type === 'forum_thread' ? 'forum' : reaction.content_type === 'user_post' ? 'post' : reaction.content_type}-${reaction.content_id}`,
             reaction.reaction_type,
           ])))
-          setSavedItems(new Set(favorites.map((favorite) => `${favorite.item_type}-${favorite.item_id}`)))
+          if (favoriteResult) {
+            setSavedItems(new Set(favorites.map((favorite) => `${favorite.item_type}-${favorite.item_id}`)))
+          }
           setUserSignals({
             activities: activityResult.data || [],
             reactions: reactionResult.data || [],
@@ -1301,10 +1324,85 @@ export default function UserDashboardPage() {
         if (!pendingDashboardRefreshRef.current) setLoading(true)
         setError(null)
 
-        const { data: blockedUserRows, error: blockedUsersError } = await supabase
+        const blockedUsersPromise = supabase
           .from('user_blocks')
           .select('blocker_id, blocked_id')
           .or(`blocker_id.eq.${userId},blocked_id.eq.${userId}`)
+          .then(
+            (result) => ({ result }),
+            (requestError) => ({ requestError }),
+          )
+        const memberContentResponse = await fetch('/info/api/user/feed', {
+          credentials: 'same-origin',
+          cache: 'no-store',
+        }).then(async (response) => {
+          const result = await response.json()
+          if (!response.ok || !result.success) {
+            throw new Error(result.message || `Unable to load community posts (${response.status}).`)
+          }
+          return result
+        })
+        const availablePosts = (memberContentResponse.posts || [])
+          .map((post) => ({
+            ...post,
+            created_by: post.user_id,
+            excerpt: post.content,
+            published_at: post.created_at,
+            category: post.tags?.[0] || 'Community',
+            type: 'post',
+            href: `/info/user/posts/${post.id}`,
+          }))
+        const visibleReposts = memberContentResponse.reposts || []
+        const repostFeed = visibleReposts
+          .map((repost) => {
+            const originalPost = repost.original_post
+            if (!originalPost) return null
+            const originalTitle = originalPost.title || originalPost.name
+            const originalContent = originalPost.content || originalPost.description
+            const originalOwnerId = originalPost.user_id || originalPost.created_by
+            return {
+              ...originalPost,
+              title: originalTitle,
+              content: originalContent,
+              id: repost.id,
+              original_post_id: originalPost.id,
+              original_content_id: originalPost.id,
+              original_content_type: repost.original_content_type,
+              repost_id: repost.id,
+              reposted_by: repost.user_id,
+              reposted_at: repost.created_at,
+              repost_quote: repost.quote_text,
+              visibility: repost.visibility || 'public',
+              created_by: repost.user_id,
+              created_at: repost.created_at,
+              published_at: repost.created_at,
+              excerpt: originalContent,
+              category: 'Repost',
+              type: repost.original_content_type === 'blog' ? 'blog' : repost.original_content_type === 'event' ? 'event' : repost.original_content_type === 'tourist_spot' ? 'tourist_spot' : 'post',
+              href: repost.original_content_type === 'blog'
+                ? `/info/user/blogs/${originalPost.id}`
+                : repost.original_content_type === 'event'
+                  ? `/info/user/events/${originalPost.id}`
+                  : repost.original_content_type === 'tourist_spot'
+                    ? `/info/visitor/tourist-spots/${originalPost.id}`
+                    : `/info/user/posts/${originalPost.id}`,
+              is_repost: true,
+              original_author_id: originalOwnerId,
+              original_post: { ...originalPost, title: originalTitle, content: originalContent },
+            }
+          })
+          .filter(Boolean)
+        const initialCommunityFeed = [...availablePosts, ...repostFeed]
+          .sort((a, b) => new Date(b.published_at || 0) - new Date(a.published_at || 0))
+        if (isMounted && initialCommunityFeed.some((item) => !item.is_repost)) {
+          setFeed(initialCommunityFeed)
+          setLoading(false)
+        }
+        void fetchCommentCounts(initialCommunityFeed)
+
+        const { result: blockedUsersResult, requestError: blockedUsersRequestError } = await blockedUsersPromise
+        if (blockedUsersRequestError) throw blockedUsersRequestError
+        const { data: blockedUserRows, error: blockedUsersError } = blockedUsersResult
         if (blockedUsersError) throw blockedUsersError
         const blockedUserIds = new Set((blockedUserRows || []).map((row) => (
           row.blocker_id === userId ? row.blocked_id : row.blocker_id
@@ -1363,21 +1461,14 @@ export default function UserDashboardPage() {
               }
               return { data: (result.following_ids || []).map((followingId) => ({ following_id: followingId })), error: null }
             }),
-            fetch('/info/api/user/feed', { credentials: 'same-origin', cache: 'no-store' }).then(async (response) => {
-              const result = await response.json()
-              if (!response.ok || !result.success) {
-                throw new Error(result.message || `Unable to load community posts (${response.status}).`)
-              }
-              return { data: result, error: null }
-            }),
           ]),
         ])
 
         if (categoriesResult.error) throw categoriesResult.error
         if (announcementsResult.error) throw announcementsResult.error
 
-        const [blogsFeed, eventsFeed, threadsFeed, touristSpotsFeed, followsFeed, memberContentFeed] = feedResult
-        if (blogsFeed.error || eventsFeed.error || threadsFeed.error || touristSpotsFeed.error || followsFeed.error || memberContentFeed.error) {
+        const [blogsFeed, eventsFeed, threadsFeed, touristSpotsFeed, followsFeed] = feedResult
+        if (blogsFeed.error || eventsFeed.error || threadsFeed.error || touristSpotsFeed.error || followsFeed.error) {
           throw new Error('Failed to load feed content')
         }
 
@@ -1386,55 +1477,6 @@ export default function UserDashboardPage() {
           ...(followsFeed.data || []).map((row) => row.following_id).filter(Boolean),
         ])
         setFollowingUserIds(new Set([...followedUserIds].filter((id) => id !== userId)))
-        const availablePosts = (memberContentFeed.data.posts || [])
-          .map((post) => ({
-            ...post,
-            created_by: post.user_id,
-            excerpt: post.content,
-            published_at: post.created_at,
-            category: post.tags?.[0] || 'Community',
-          }))
-        const visibleReposts = memberContentFeed.data.reposts || []
-        const repostFeed = (visibleReposts || [])
-          .map((repost) => {
-            const originalPost = repost.original_post
-            if (!originalPost) return null
-            const originalTitle = originalPost.title || originalPost.name
-            const originalContent = originalPost.content || originalPost.description
-            const originalOwnerId = originalPost.user_id || originalPost.created_by
-            return {
-              ...originalPost,
-              title: originalTitle,
-              content: originalContent,
-              id: repost.id,
-              original_post_id: originalPost.id,
-              original_content_id: originalPost.id,
-              original_content_type: repost.original_content_type,
-              repost_id: repost.id,
-              reposted_by: repost.user_id,
-              reposted_at: repost.created_at,
-              repost_quote: repost.quote_text,
-              visibility: repost.visibility || 'public',
-              created_by: repost.user_id,
-              created_at: repost.created_at,
-              published_at: repost.created_at,
-              excerpt: originalContent,
-              category: 'Repost',
-              type: repost.original_content_type === 'blog' ? 'blog' : repost.original_content_type === 'event' ? 'event' : repost.original_content_type === 'tourist_spot' ? 'tourist_spot' : 'post',
-              href: repost.original_content_type === 'blog'
-                ? `/info/user/blogs/${originalPost.id}`
-                : repost.original_content_type === 'event'
-                  ? `/info/user/events/${originalPost.id}`
-                  : repost.original_content_type === 'tourist_spot'
-                    ? `/info/visitor/tourist-spots/${originalPost.id}`
-                    : `/info/user/posts/${originalPost.id}`,
-              is_repost: true,
-              original_author_id: originalPost.user_id || originalPost.created_by,
-              original_post: { ...originalPost, title: originalTitle, content: originalContent },
-            }
-          })
-          .filter(Boolean)
-
         const touristSpotPosts = (touristSpotsFeed.data || [])
           .filter((spot) => !String(spot.description || '').startsWith('Sample listing for testing'))
           .map((spot) => ({
@@ -1915,10 +1957,10 @@ export default function UserDashboardPage() {
     if (!suggestions.suggestedPeople.length) return null
 
     return (
-      <section className="usr-card rounded-[18px] border border-sky-100 bg-sky-50 p-4" aria-label="People to follow">
+      <section className="people-suggestions usr-card rounded-[18px] border border-sky-100 bg-sky-50 p-3 sm:p-4" aria-label="People to follow">
         <div className="mb-3 flex items-center gap-2 text-sky-800">
           <UserPlus className="h-4 w-4" aria-hidden="true" />
-          <h2 className="text-sm font-black">People to follow</h2>
+          <h2 className="people-suggestions-heading text-sm font-black">People to follow</h2>
           <button
             type="button"
             onClick={() => void loadPersonalizedRecommendations(true)}
@@ -1930,30 +1972,62 @@ export default function UserDashboardPage() {
             Refresh
           </button>
         </div>
-        <div className="space-y-3">
+        <div className="grid grid-flow-col auto-cols-[minmax(170px,1fr)] gap-3 overflow-x-auto pb-2 sm:grid-flow-row sm:grid-cols-3">
           {suggestions.suggestedPeople.map((person) => {
             const isFollowing = followingUserIds.has(person.id) || followedSuggestions.has(person.id)
             const hasPendingRequest = pendingSuggestedFollows.has(person.id)
+            const followerCount = Number(
+              person.follower_count
+              ?? person.followers_count
+              ?? peopleRecommendationVisibility.followerCounts.get(person.id)
+              ?? 0
+            )
+            const bio = typeof person.bio === 'string' ? person.bio.trim() : ''
             return (
-              <div key={person.id} className="flex items-center justify-between gap-3">
-                <UserProfileLink user={person} className="flex min-w-0 items-center gap-2.5">
-                  <span className="medium-home-follow-avatar flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-full bg-sky-600 text-[10px] font-bold text-white">
-                    {person.profile_image_url ? <img src={person.profile_image_url} alt="" className="h-full w-full rounded-full object-cover" /> : getInitials(person.full_name)}
+              <article key={person.id} className="people-suggestion-card flex min-w-0 flex-col overflow-hidden rounded-2xl border border-sky-100 bg-white p-2.5 shadow-sm">
+                <UserProfileLink user={person} className="group flex min-w-0 flex-1 flex-col text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500">
+                  <span className="relative mx-auto block h-24 w-24 overflow-hidden rounded-full bg-gradient-to-br from-sky-100 to-blue-200 sm:h-28 sm:w-28">
+                    {person.profile_image_url ? (
+                      <Image
+                        src={person.profile_image_url}
+                        alt=""
+                        fill
+                        sizes="112px"
+                        unoptimized
+                        className="object-cover transition-transform duration-300 group-hover:scale-105"
+                      />
+                    ) : (
+                      <span className="flex h-full w-full items-center justify-center text-2xl font-bold text-sky-800">
+                        {getInitials(person.full_name)}
+                      </span>
+                    )}
                   </span>
-                  <span className="min-w-0">
-                    <span className="block truncate text-xs font-bold text-slate-800">{person.full_name || 'Community member'}</span>
-                    {person.reason ? <span className="block truncate text-[10px] text-slate-500">{person.reason}</span> : null}
+                  <span className="flex flex-1 flex-col items-center px-2 py-2">
+                    <span className="people-suggestion-name line-clamp-2 text-sm font-bold leading-snug text-slate-900">
+                      {person.full_name || 'Community member'}
+                    </span>
+                    <span className="people-suggestion-count mt-1 inline-flex items-center gap-1 text-xs font-semibold text-amber-600">
+                      <Star className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                      <span>{Number.isFinite(followerCount) ? followerCount.toLocaleString() : '0'} followers</span>
+                    </span>
+                    <span className="people-suggestion-bio mt-1.5 min-h-8 leading-snug text-slate-600">
+                      {bio ? <span className="line-clamp-2">{bio}</span> : null}
+                    </span>
                   </span>
                 </UserProfileLink>
                 <button
                   type="button"
                   onClick={() => void followSuggestedPerson(person.id)}
                   disabled={isFollowing}
-                  className="usr-press shrink-0 rounded-full bg-white px-3 py-1.5 text-[10px] font-bold text-sky-700 disabled:text-slate-400"
+                  className={`people-suggestion-follow usr-press mt-1 inline-flex min-h-10 items-center justify-center rounded-full px-4 text-xs font-bold transition-colors ${
+                    isFollowing
+                      ? 'bg-slate-100 text-slate-500'
+                      : 'bg-sky-600 text-white hover:bg-sky-700'
+                  }`}
                 >
                   {isFollowing ? 'Following' : hasPendingRequest ? 'Cancel request' : 'Follow'}
                 </button>
-              </div>
+              </article>
             )
           })}
         </div>
@@ -1980,6 +2054,39 @@ export default function UserDashboardPage() {
     { href: '/info/visitor/events', label: 'Events', icon: CalendarDays, tone: 'bg-amber-50 text-amber-700 hover:bg-amber-100' },
     { href: '/info/user/rewards', label: 'Rewards', icon: Gift, tone: 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100' },
   ]
+
+  const firstStory = personalizedRecommendations.stories[0]
+  const firstPlace = personalizedRecommendations.places[0]
+  const firstEvent = personalizedRecommendations.events[0]
+  const recommendedSlides = [
+    firstStory && {
+      id: `story-${firstStory.id}`,
+      eyebrow: 'Story for you',
+      title: firstStory.title,
+      description: firstStory.excerpt || firstStory.reason,
+      image: getImageUrl(firstStory.featured_image, '/daet-rizal-monument-hero.png'),
+      href: `/info/user/blogs/${firstStory.id}`,
+      action: 'Read now',
+    },
+    firstPlace && {
+      id: `place-${firstPlace.id}`,
+      eyebrow: 'Place for you',
+      title: firstPlace.name,
+      description: firstPlace.description || firstPlace.location || firstPlace.reason,
+      image: getImageUrl(firstPlace.featured_image, getDaetDestinationImage(firstPlace.name)),
+      href: `/info/visitor/tourist-spots/${firstPlace.id}`,
+      action: 'Explore place',
+    },
+    firstEvent && {
+      id: `event-${firstEvent.id}`,
+      eyebrow: 'Event for you',
+      title: firstEvent.title,
+      description: firstEvent.description || firstEvent.location || firstEvent.reason,
+      image: getImageUrl(firstEvent.featured_image, getDaetDestinationImage(firstEvent.location || firstEvent.title)),
+      href: `/info/user/events/${firstEvent.id}`,
+      action: 'View event',
+    },
+  ].filter(Boolean)
 
   useEffect(() => {
     const handleDocumentScroll = () => {
@@ -2012,7 +2119,7 @@ export default function UserDashboardPage() {
           </div>
         </header>
 
-        <aside className="fixed bottom-0 left-0 top-16 hidden w-[302px] flex-col border-r border-slate-200 bg-white px-5 py-6 lg:flex" aria-hidden="true">
+        <aside className="fixed bottom-0 left-0 top-16 hidden w-[var(--user-sidebar-width)] flex-col border-r border-slate-200 bg-white px-5 py-6 lg:flex" aria-hidden="true">
           <div className="flex items-center gap-3 border-b border-slate-200 pb-5">
             <div className="usr-skeleton h-10 w-10 rounded-full" />
             <div className="usr-skeleton h-4 w-36 rounded-full" />
@@ -2027,7 +2134,7 @@ export default function UserDashboardPage() {
           </div>
         </aside>
 
-        <div className="mx-auto grid min-h-screen grid-cols-1 gap-6 px-3 pb-8 pt-[116px] sm:px-5 lg:ml-[302px] lg:max-w-[1180px] lg:grid-cols-[minmax(0,760px)_280px] lg:px-8 lg:pt-24">
+        <div className="mx-auto grid min-h-screen grid-cols-1 gap-6 px-3 pb-8 pt-[116px] sm:px-5 lg:ml-[var(--user-sidebar-width)] lg:max-w-[1500px] lg:px-8 lg:pt-24 xl:grid-cols-[minmax(0,1fr)_300px]">
           <section className="min-w-0 space-y-3" aria-hidden="true">
             {[1, 2, 3].map((item) => (
               <article
@@ -2056,7 +2163,7 @@ export default function UserDashboardPage() {
             ))}
           </section>
 
-          <aside className="hidden space-y-4 lg:block" aria-hidden="true">
+          <aside className="hidden space-y-4 xl:block" aria-hidden="true">
             <div className="rounded-[22px] border border-slate-200 bg-white p-4">
               <div className="usr-skeleton h-4 w-28 rounded-full" />
               {[1, 2, 3].map((item) => (
@@ -2140,22 +2247,26 @@ export default function UserDashboardPage() {
 
         <div className="dashboard-feed-layout">
           <div className="dashboard-feed-main min-w-0 overflow-x-clip lg:pr-3">
-        <section className="medium-home-intro usr-hero usr-card usr-enter mb-3 rounded-[22px] p-3.5 sm:p-4">
-          <div className="flex items-start gap-3">
-            <span className="dashboard-profile-avatar flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#16766f] text-sm font-black text-white">
-              {userAvatarUrl ? <img src={userAvatarUrl} alt="" className="h-full w-full object-cover" /> : getInitials(userName)}
-            </span>
-            <div className="min-w-0 flex-1">
-              <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#16766f]">{todayLabel}</p>
-              <h1 className="mt-0.5 truncate text-lg font-black leading-tight text-slate-950 sm:text-xl">
-                {greeting}, {firstName}
-              </h1>
-              <p className="mt-1 line-clamp-2 text-[12px] font-medium text-slate-500 sm:text-sm">
-                Fresh stories, events, and places from the Daet community.
-              </p>
-            </div>
+        <section className="medium-home-intro medium-home-welcome-banner usr-card mb-3" aria-label="Welcome to Connect Daet">
+          <Image
+            src="/daet-rizal-monument-hero.png"
+            alt=""
+            fill
+            sizes="(max-width: 767px) 100vw, (max-width: 1279px) 80vw, 900px"
+            fetchPriority="high"
+            className="medium-home-welcome-image"
+          />
+          <div className="medium-home-welcome-overlay" aria-hidden="true" />
+          <div className="medium-home-welcome-content">
+            <p className="medium-home-welcome-location"><MapPin className="h-3.5 w-3.5" aria-hidden="true" /> Daet, Camarines Norte <span aria-hidden="true">·</span> {todayLabel}</p>
+            <h1>Welcome to Connect Daet!</h1>
+            <p className="medium-home-welcome-tagline">Discover <span aria-hidden="true">·</span> Share <span aria-hidden="true">·</span> Belong</p>
+            <p className="medium-home-welcome-greeting">{greeting}, {firstName}. Your community is waiting.</p>
+            <Link href="/info/visitor/tourist-spots" className="medium-home-welcome-cta">
+              <MapPin className="h-4 w-4" aria-hidden="true" />
+              Explore Daet
+            </Link>
           </div>
-
         </section>
 
         {!suspendedLimitedAccess && <section className="medium-home-composer usr-card mb-3 rounded-[22px] p-3 sm:p-4">
@@ -2180,7 +2291,27 @@ export default function UserDashboardPage() {
           </div>
         </section>}
 
-        <div className="medium-home-tabs-wrap sticky top-[90px] z-30 mb-3 bg-[var(--background)] py-1 lg:top-16">
+        {!loading && (
+          <section className="usr-card usr-enter mb-3 rounded-[22px] p-4 sm:p-5" aria-label="Personalized recommendations">
+            <div className="mb-3 flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-sky-600" aria-hidden="true" />
+              <h2 className="text-base font-black leading-tight text-slate-900">Recommended for you</h2>
+            </div>
+            {recommendationsError ? (
+              <p role="alert" className="rounded-xl bg-red-50 p-3 text-xs text-red-700">{recommendationsError}</p>
+            ) : recommendationsLoading ? (
+              <div className="usr-skeleton h-48 rounded-xl sm:h-56" aria-label="Loading recommendations" role="status">
+                <span className="sr-only">Loading recommendations</span>
+              </div>
+            ) : (
+              recommendedSlides.length
+                ? <SpotlightCarousel slides={recommendedSlides} label="Recommended for you" variant="recommendation" />
+                : <p className="rounded-xl border border-dashed border-slate-200 px-4 py-8 text-center text-sm text-slate-500">No recommendations are available right now.</p>
+            )}
+          </section>
+        )}
+
+        <div className="medium-home-tabs-wrap sticky top-[90px] z-30 mb-3 lg:top-16">
           <div className="usr-rail medium-home-tabs" role="tablist" aria-label="Home feed">
             {FEED_TABS.map(({ value, label, scope }) => (
               <button
@@ -2214,46 +2345,6 @@ export default function UserDashboardPage() {
           <section className="min-w-0 space-y-3">
 
             <div className="medium-home-feedback"><DailyFeedback userId={userId} /></div>
-
-            {!loading && (
-              <section className="usr-card usr-enter rounded-[22px] p-4 sm:p-5" aria-label="Personalized recommendations">
-                <div className="mb-3 flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 text-sky-600" aria-hidden="true" />
-                  <h2 className="text-base font-black leading-tight text-slate-900">Recommended for you</h2>
-                  <button type="button" onClick={() => void loadPersonalizedRecommendations(true)} disabled={recommendationsLoading} className="ml-auto inline-flex h-8 items-center gap-1 rounded-full px-2 text-[10px] font-bold text-sky-700 hover:bg-sky-50" aria-label="Refresh personalized recommendations">
-                    <RefreshCw className={`h-3.5 w-3.5 ${recommendationsLoading ? 'usr-spin' : ''}`} aria-hidden="true" />Refresh
-                  </button>
-                </div>
-                {recommendationsError ? (
-                  <p role="alert" className="rounded-xl bg-red-50 p-3 text-xs text-red-700">{recommendationsError}</p>
-                ) : recommendationsLoading ? (
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Loading recommendations">
-                    {[0, 1, 2, 3].map((item) => <div key={item} className="usr-skeleton h-24 rounded-xl" />)}
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                    {[
-                      { label: 'Stories', items: personalizedRecommendations.stories, type: 'story', href: (item) => `/info/user/blogs/${item.id}` },
-                      { label: 'Places', items: personalizedRecommendations.places, type: 'place', href: (item) => `/info/visitor/tourist-spots/${item.id}` },
-                      { label: 'Events', items: personalizedRecommendations.events, type: 'event', href: (item) => `/info/user/events/${item.id}` },
-                      { label: 'People', items: personalizedRecommendations.people, type: 'person', href: (item) => `/info/user/profile/${item.id}` },
-                    ].map((group) => (
-                      <div key={group.label} className="rounded-xl border border-slate-100 bg-slate-50 p-3">
-                        <p className="text-[10px] font-black uppercase tracking-[0.12em] text-slate-500">{group.label}</p>
-                        {group.items.length ? (
-                          <Link href={group.href(group.items[0])} className="mt-2 block">
-                            <span className="line-clamp-2 text-xs font-bold text-slate-800">{group.items[0].title || group.items[0].name || group.items[0].full_name}</span>
-                            <span className="mt-1 block line-clamp-2 text-[10px] text-slate-500">{group.items[0].reason || `${Math.round(group.items[0].recommendationScore || 0)} score`}</span>
-                          </Link>
-                        ) : (
-                          <p className="mt-2 text-[10px] text-slate-400">No suggestions yet</p>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </section>
-            )}
 
             {!loading && (suggestions.suggestedPost || suggestions.suggestedContent.length > 0 || suggestions.suggestedLocations.length > 0) && (
               <section className="medium-home-suggestions usr-card usr-enter rounded-[22px] p-4 sm:p-5 lg:hidden">
@@ -2448,24 +2539,31 @@ export default function UserDashboardPage() {
                           </div>
                         </div>
 
-                        <Link
-                          href={item.href}
-                          aria-label={`Open ${item.title || contentTypeLabel}`}
-                          className={`medium-home-post-body${postThumbnailUrl || postThumbnailVideoUrl ? ' has-thumbnail' : ''}`}
-                        >
+                        <div className={`medium-home-post-body${postThumbnailUrl || postThumbnailVideoUrl ? ' has-thumbnail' : ''}`}>
                           <div className="medium-home-post-copy">
-                            <span className="medium-home-post-title">
+                            <Link href={item.href} aria-label={`Open ${item.title || contentTypeLabel}`} className="medium-home-post-title">
                               <h2>{item.title || contentTypeLabel}</h2>
-                            </span>
-                            {contentText && <p className="medium-home-post-excerpt">{contentText}</p>}
+                            </Link>
+                            {contentText && (item.type === 'blog' ? (
+                              <p className="medium-home-post-excerpt">
+                                {contentText}{' '}
+                                <Link href={item.href} className="whitespace-nowrap font-semibold text-sky-700 hover:underline">
+                                  Read more
+                                </Link>
+                              </p>
+                            ) : (
+                              <Link href={item.href} className="block" aria-label={`Read ${contentTypeLabel} content`}>
+                                <p className="medium-home-post-excerpt">{contentText}</p>
+                              </Link>
+                            ))}
                             {item.type === 'post' && (
-                              <span className="mt-2 inline-flex text-xs font-bold text-sky-700">
+                              <Link href={item.href} className="mt-2 inline-flex text-xs font-bold text-sky-700 hover:underline">
                                 Read full post
-                              </span>
+                              </Link>
                             )}
                           </div>
                           {(postThumbnailUrl || postThumbnailVideoUrl) && (
-                            <span className="medium-home-post-thumbnail" aria-hidden="true">
+                            <Link href={item.href} className="medium-home-post-thumbnail" aria-label={`Open ${item.title || contentTypeLabel}`}>
                               {postThumbnailUrl
                                 ? <img src={postThumbnailUrl} alt="" />
                                 : (
@@ -2474,9 +2572,9 @@ export default function UserDashboardPage() {
                                     <span className="post-video-indicator" aria-hidden="true"><Play size={9} fill="currentColor" /> VIDEO</span>
                                   </>
                                 )}
-                            </span>
+                            </Link>
                           )}
-                        </Link>
+                        </div>
 
                         <div className="feed-actions">
                           <SocialActionBar
@@ -2563,7 +2661,7 @@ export default function UserDashboardPage() {
           </div>
           </div>
 
-          <aside className="dashboard-feed-sidebar hidden min-w-0 space-y-3 lg:block lg:pr-1">
+          <aside className="dashboard-feed-sidebar hidden min-w-0 space-y-3 xl:block xl:pr-1">
             <section className="usr-card usr-enter rounded-[18px] p-4">
               <div className="flex items-center justify-between">
                 <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-sky-700">Your rhythm</p>
@@ -2588,21 +2686,33 @@ export default function UserDashboardPage() {
             <DaetWeatherCard />
 
             {!loading && (suggestions.suggestedPost || suggestions.suggestedContent.length || suggestions.suggestedLocations.length) && (
-              <section className="usr-card usr-enter rounded-[18px] p-4">
-                <div className="mb-3 flex items-center gap-2"><Sparkles className="h-4 w-4 text-sky-600" aria-hidden="true" /><h2 className="text-sm font-black text-slate-900">Suggested for you</h2></div>
-                <div className="space-y-3">
+              <section className="usr-card usr-enter dashboard-place-panel rounded-[18px] p-4">
+                <div className="mb-3 flex items-center gap-2">
+                  <MapPin className="h-4 w-4 text-sky-600" aria-hidden="true" />
+                  <h2 className="text-sm font-black text-slate-900">Places to explore</h2>
+                  <Link href="/info/visitor/tourist-spots" className="ml-auto text-[10px] font-bold text-blue-700 hover:underline">See all</Link>
+                </div>
+                <div className="space-y-2.5">
                   {suggestions.suggestedPost && (
-                    <Link href={suggestions.suggestedPost.href} className="usr-press block rounded-xl bg-sky-50 p-3 hover:bg-sky-100">
-                      <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-sky-700">Suggested post</p>
-                      <p className="mt-1 line-clamp-2 text-xs font-bold leading-5 text-slate-900">{suggestions.suggestedPost.title}</p>
+                    <Link href={suggestions.suggestedPost.href} className="dashboard-place-story usr-press block rounded-xl p-3">
+                      <p className="text-[9px] font-bold uppercase tracking-[0.14em]">From the community</p>
+                      <p className="mt-1 line-clamp-2 text-xs font-bold leading-5">{suggestions.suggestedPost.title}</p>
                     </Link>
                   )}
                   {suggestions.suggestedLocations.length > 0 && (
-                    <div className="rounded-xl bg-violet-50 p-3">
-                      <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-violet-700">Places to explore</p>
-                      <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
-                        {suggestions.suggestedLocations.map((spot) => <SuggestedLocationCard key={spot.id} spot={spot} />)}
-                      </div>
+                    <div className="space-y-2">
+                      {suggestions.suggestedLocations.slice(0, 3).map((spot) => {
+                        const spotImage = getImageUrl(spot.featured_image || spot.images || spot.gallery_images, getDaetDestinationImage(spot.title))
+                        return (
+                          <Link key={spot.id} href={spot.href} className="dashboard-place-link usr-press">
+                            <Image src={spotImage} alt="" width={156} height={108} sizes="78px" loading="lazy" unoptimized />
+                            <span className="min-w-0">
+                              <span className="block truncate text-xs font-bold">{spot.title}</span>
+                              <span className="mt-0.5 block truncate text-[10px]">{spot.location || 'Daet, Camarines Norte'}</span>
+                            </span>
+                          </Link>
+                        )
+                      })}
                     </div>
                   )}
                 </div>

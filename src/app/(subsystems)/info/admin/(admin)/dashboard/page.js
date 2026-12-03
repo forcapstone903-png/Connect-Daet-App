@@ -5,6 +5,7 @@ import AdminShell from '@/app/(subsystems)/info/components/admin/AdminShell'
 import AdminPanel from '@/app/(subsystems)/info/components/admin/AdminPanel'
 import AdminStatCard, { AdminStatGrid } from '@/app/(subsystems)/info/components/admin/AdminStatCard'
 import AdminButton from '@/app/(subsystems)/info/components/admin/AdminButton'
+import './AdminDashboard.css'
 
 const EMPTY_REPORT = { summary: {}, userGrowth: [], staffActivity: [], popularDestinations: [] }
 

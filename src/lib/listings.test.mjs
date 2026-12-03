@@ -114,7 +114,7 @@ test('migration 097 adds listing types and locks down public writes', () => {
 })
 
 test('admin listings page no longer writes listings from the browser', () => {
-  const source = readFileSync(new URL('../app/(subsystems)/info/admin/tourist-spots/page.js', import.meta.url), 'utf8')
+  const source = readFileSync(new URL('../app/(subsystems)/info/admin/(tourism-officer)/tourist-spots/page.js', import.meta.url), 'utf8')
   assert.doesNotMatch(source, /from\('info_tourist_spots'\)\s*\.(update|delete|insert)/)
   assert.doesNotMatch(source, /rating: spotForm\.rating/)
 })

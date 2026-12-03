@@ -825,7 +825,7 @@ export default function Comments({
       )}
 
       {!sheetMode && (
-        <div className={`${eventStyle ? 'order-0 mb-3 mt-0 border-0 p-0' : articleStyle ? 'order-2 mb-3 mt-3 border-t border-slate-200 pt-3' : compact ? 'mb-3' : 'mb-4'} flex flex-wrap items-center justify-between gap-3`}>
+        <div className={`${eventStyle ? 'order-1 mb-3 mt-0 border-0 p-0' : articleStyle ? 'order-2 mb-3 mt-3 border-t border-slate-200 pt-3' : compact ? 'mb-3' : 'mb-4'} flex flex-wrap items-center justify-between gap-3`}>
           <div>
             <h3 className={`flex items-center gap-2 font-bold text-slate-900 ${compact ? 'text-xs' : articleStyle ? 'text-lg' : 'text-base'}`}>
               {!eventStyle && <MessageSquare className="h-4 w-4 text-sky-600" />}
@@ -889,7 +889,7 @@ export default function Comments({
       ) : null}
 
       {!sheetMode && !compact && threads.length > INITIAL_VISIBLE_COMMENTS && (
-        <div className={`${articleStyle ? 'order-4' : ''} mt-4 flex justify-center`}>
+        <div className={`${eventStyle || articleStyle ? 'order-4' : ''} mt-4 flex justify-center`}>
           <button
             type="button"
             onClick={() => setShowAllComments((value) => !value)}
@@ -901,7 +901,7 @@ export default function Comments({
         </div>
       )}
 
-      {!replyOnly && (!eventStyle || sheetMode || !replyTo) && <div className={`${eventStyle ? `event-comment-composer order-1 ${sheetMode ? 'rounded-[18px] border border-slate-200 bg-white p-3 shadow-sm' : ''}` : articleStyle ? 'order-1 rounded-none border-b border-slate-200 bg-white pb-3 shadow-none' : sheetMode ? 'shrink-0 border-t border-slate-200 bg-white p-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] sm:p-3' : compact ? 'mb-3 rounded-xl border border-slate-200 bg-slate-50 p-2' : 'mt-4 rounded-[18px] border border-slate-200 bg-slate-50 p-3 shadow-sm'}`}>
+      {!replyOnly && (!eventStyle || sheetMode || !replyTo) && <div className={`${eventStyle ? `event-comment-composer ${sheetMode ? 'order-1 rounded-[18px] border border-slate-200 bg-white p-3 shadow-sm' : 'order-0'}` : articleStyle ? 'order-1 rounded-none border-b border-slate-200 bg-white pb-3 shadow-none' : sheetMode ? 'shrink-0 border-t border-slate-200 bg-white p-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] sm:p-3' : compact ? 'mb-3 rounded-xl border border-slate-200 bg-slate-50 p-2' : 'mt-4 rounded-[18px] border border-slate-200 bg-slate-50 p-3 shadow-sm'}`}>
         {userId ? (
           <>
             {articleStyle && !eventStyle && <p className="mb-2 text-sm font-bold text-slate-900">Share Your Thoughts</p>}

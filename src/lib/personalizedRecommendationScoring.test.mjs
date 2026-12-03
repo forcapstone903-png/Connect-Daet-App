@@ -6,6 +6,7 @@ import {
   normalizedOverlap,
   normalizeDistance,
   normalizeRecency,
+  isEligiblePeopleSuggestion,
   scorePeople,
   scoreStory,
   scorePlace,
@@ -37,4 +38,11 @@ test('selected interests outweigh all other individual recommendation factors', 
   assert.ok(scorePlace({ interest: 100 }) > scorePlace({ distance: 100, rating: 100, popularity: 100, interaction: 100 }))
   assert.ok(scoreEvent({ interest: 100 }) > scoreEvent({ proximity: 100, upcoming: 100, popularity: 100 }))
   assert.equal(normalizedOverlap(['beach'], ['beach', 'food']), 100)
+})
+
+test('people suggestions require shared interests or at least ten followers', () => {
+  assert.equal(isEligiblePeopleSuggestion({ shares_interests: true, follower_count: 0 }), true)
+  assert.equal(isEligiblePeopleSuggestion({ shares_interests: false, follower_count: 9 }), false)
+  assert.equal(isEligiblePeopleSuggestion({ shares_interests: false, follower_count: 10 }), true)
+  assert.equal(isEligiblePeopleSuggestion({ shares_interests: false, follower_count: null }), false)
 })

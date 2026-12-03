@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import SettingsShell from '../_components/SettingsShell';
+import SettingsShell from '@/app/(subsystems)/info/admin/(shared)/settings/_components/SettingsShell';
 
 const API = '/info/api/admin/security/login-failures';
 

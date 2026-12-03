@@ -888,39 +888,38 @@ export default function UserProfilePage() {
   )
 
   return (
-    <main className="tourism-shell usr-section-page usr-profile min-h-screen w-full overflow-x-clip text-slate-900">
+    <main className="tourism-shell usr-section-page usr-profile usr-own-profile min-h-screen w-full overflow-x-clip text-slate-900">
       <UserTopHeader />
       {renderProfileActions('profile-actions-menu-mobile')}
       <div className="usr-section-container mx-auto w-full max-w-5xl px-3 pb-24 pt-0 sm:px-4 lg:px-6 lg:pb-10">
         <div className="usr-enter relative mb-5">
-          <div className="profile-cover-frame h-40 bg-gradient-to-r from-sky-800 via-cyan-800 to-slate-900 sm:h-56">
-            {profile.cover_photo_url ? (
-              <img src={profile.cover_photo_url} alt="Cover photo" className="profile-cover-image" />
-            ) : null}
-            <div className="absolute inset-0 z-10 bg-gradient-to-t from-slate-950/45 via-slate-950/10 to-transparent" />
+          <div className="profile-cover-frame profile-own-cover-frame h-40 bg-gradient-to-r from-sky-800 via-cyan-800 to-slate-900 sm:h-56">
+            <div className="profile-own-cover-background">
+              {profile.cover_photo_url ? (
+                <img src={profile.cover_photo_url} alt="Cover photo" className="profile-cover-image" />
+              ) : null}
+              <div className="absolute inset-0 z-10 bg-gradient-to-t from-slate-950/45 via-slate-950/10 to-transparent" />
+            </div>
+            <div className="usr-profile-avatar profile-own-cover-avatar flex shrink-0 items-center justify-center overflow-hidden">
+              {profile.avatar_url ? <img src={profile.avatar_url} alt={profile.full_name} className="h-full w-full object-cover" /> : getInitials(profile.full_name)}
+            </div>
           </div>
 
           {renderProfileActions('profile-actions-menu-desktop absolute right-3 top-3 z-30')}
 
-          <div className="profile-identity-strip border-b border-slate-200 px-3 pb-4 sm:px-5 sm:pb-5">
-            <div className="flex flex-col gap-4 pt-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex min-w-0 items-end gap-3">
-                <div className="usr-profile-avatar -mt-14 flex shrink-0 items-center justify-center overflow-hidden sm:-mt-16">
-                  {profile.avatar_url ? <img src={profile.avatar_url} alt={profile.full_name} className="h-full w-full object-cover" /> : getInitials(profile.full_name)}
-                </div>
-                <div className="min-w-0 pb-1">
-                  <h1 className="flex flex-wrap items-center gap-1.5 break-words text-xl font-black tracking-tight text-slate-950 sm:text-2xl">
-                    {profile.full_name}
-                    {profile.user_type === 'admin' && <ShieldCheck aria-label="Verified account" className="h-4 w-4 shrink-0 text-emerald-500" />}
-                  </h1>
-                  <p className="mt-1 flex items-center gap-1.5 text-sm text-slate-500"><MapPin className="h-4 w-4 text-sky-600" />{profile.location}</p>
-                  {profile.bio && <p className="profile-header-bio">{profile.bio}</p>}
-                    </div>
-                  </div>
-                  <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
-                    <Link href="/info/user/blogs/new" className="usr-section-secondary"><FilePenLine className="h-4 w-4" />Create Post</Link>
-                    <Link href="/info/user/profile/edit#interests" className="usr-section-secondary">Edit Interests</Link>
-                    <Link href="/info/user/profile/edit" className="usr-section-primary"><Wand2 className="h-4 w-4" />Edit Profile</Link>
+          <div className="profile-identity-strip profile-own-identity-strip border-b border-slate-200 px-3 pb-4 sm:px-5 sm:pb-5">
+            <div className="profile-own-identity-content flex flex-col gap-4 pt-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="profile-own-identity-copy min-w-0 pb-1">
+                <h1 className="flex flex-wrap items-center gap-1.5 break-words text-xl font-black tracking-tight text-slate-950 sm:text-2xl">
+                  {profile.full_name}
+                  {profile.user_type === 'admin' && <ShieldCheck aria-label="Verified account" className="h-4 w-4 shrink-0 text-emerald-500" />}
+                </h1>
+                <p className="mt-1 flex items-center gap-1.5 text-sm text-slate-500"><MapPin className="h-4 w-4 text-sky-600" />{profile.location}</p>
+                {profile.bio && <p className="profile-header-bio">{profile.bio}</p>}
+              </div>
+              <div className="profile-own-actions flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
+                <Link href="/info/user/blogs/new" className="usr-section-secondary"><FilePenLine className="h-4 w-4" />Create Post</Link>
+                <Link href="/info/user/profile/edit" className="usr-section-primary"><Wand2 className="h-4 w-4" />Edit Profile</Link>
               </div>
             </div>
           </div>
@@ -932,16 +931,15 @@ export default function UserProfilePage() {
             <Link href="/info/user/profile/connections?tab=following" className="px-2 py-3 transition hover:bg-sky-50"><p className="text-xl font-black text-slate-900">{stats.following}</p><p className="usr-stat-label mt-0.5">Following</p></Link>
           </div>
 
-          <div className="profile-content-layout px-3 py-4 sm:px-5 sm:py-5">
-            <aside className="profile-content-sidebar">
-            <section className="usr-card mb-5 p-4 sm:p-5">
+          <div className="profile-content-layout profile-own-content-layout px-3 py-4 sm:px-5 sm:py-5">
+            <section className="usr-card profile-about-card p-4 sm:p-5">
               <div className="mb-3 flex items-center justify-between">
                   <p className="text-[10px] font-black uppercase tracking-[0.2em] text-teal-700">About</p>
                   <span className="rounded-full bg-teal-50 px-2.5 py-1 text-xs font-bold text-teal-700">{levelName}</span>
               </div>
-              <p className="max-w-3xl text-sm leading-6 text-slate-700">{profile.bio}</p>
+              <p className="profile-about-bio max-w-3xl text-sm leading-6 text-slate-700">{profile.bio}</p>
 
-              <div className="mt-4 flex flex-wrap gap-x-5 gap-y-2 text-[13px] text-slate-600">
+              <div className="profile-about-details mt-4 flex flex-wrap gap-x-5 gap-y-2 text-sm text-slate-600">
                   <div className="flex items-center gap-2">
                     <MapPin className="h-4 w-4 text-slate-400" />
                     <span>{profile.location}</span>
@@ -957,8 +955,6 @@ export default function UserProfilePage() {
               </div>
 
             </section>
-
-            </aside>
 
             <section className="profile-content-main min-w-0 space-y-4">
               <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">

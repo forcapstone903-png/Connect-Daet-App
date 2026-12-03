@@ -237,6 +237,63 @@ const staffNavigationSections = [
   },
 ]
 
+const moderatorNavigationSections = [
+  {
+    id: 'overview',
+    label: 'Overview',
+    modules: [
+      { id: 'dashboard', label: 'Moderator Dashboard', iconName: 'dashboard', href: '/info/admin/moderator-dashboard' },
+    ],
+  },
+  {
+    id: 'work-queue',
+    label: 'Work Queue',
+    modules: [
+      { id: 'pending-blogs', label: 'Pending Blogs', iconName: 'blog', badgeKey: 'pendingApprovals', href: '/info/admin/blogs?status=pending', ignoreQuery: true },
+      { id: 'community-posts', label: 'Community Posts', iconName: 'moderation', href: '/info/admin/post-moderation', exact: true },
+      { id: 'forum-submissions', label: 'Forum Submissions', iconName: 'content', href: '/info/admin/forum-submissions', exact: true },
+      { id: 'open-reports', label: 'Open Reports', iconName: 'moderation', href: '/info/admin/moderation', exact: true },
+      { id: 'suspension-appeals', label: 'Suspension Appeals', iconName: 'shield-check', href: '/info/admin/suspension-reviews' },
+      { id: 'inquiries', label: 'Inquiries', iconName: 'feedback', href: '/info/admin/inquiry-forum', exact: true },
+    ],
+  },
+  {
+    id: 'accounts',
+    label: 'Accounts',
+    modules: [
+      { id: 'users', label: 'Users', iconName: 'users', href: '/info/admin/users' },
+      { id: 'account-oversight', label: 'Account Oversight', iconName: 'shield-check', href: '/info/admin/account-oversight' },
+    ],
+  },
+  {
+    id: 'community',
+    label: 'Community',
+    modules: [
+      { id: 'dashboard-spotlight', label: 'Dashboard Spotlight', iconName: 'content', href: '/info/admin/dashboard-spotlight' },
+      { id: 'forum', label: 'Forum', iconName: 'forum', href: '/info/admin/forum' },
+      { id: 'announcements', label: 'Announcements', iconName: 'notifications', href: '/info/admin/announcement' },
+      { id: 'community-guidelines', label: 'Community Guidelines', iconName: 'content', href: '/info/admin/community-guidelines' },
+      { id: 'media-library', label: 'Media Library', iconName: 'image', href: '/info/admin/file-management' },
+    ],
+  },
+  {
+    id: 'communication',
+    label: 'Communication',
+    modules: [
+      { id: 'staff-chat', label: 'Staff Chat', iconName: 'forum', href: '/info/admin/staff-chat' },
+      { id: 'notification-inbox', label: 'Notification Inbox', iconName: 'notifications', href: '/info/admin/notifications/inbox' },
+      { id: 'moderation-notifications', label: 'Post Notifications', iconName: 'notifications', badgeKey: 'unreadNotifications', href: '/info/admin/moderation/notifications' },
+    ],
+  },
+  {
+    id: 'account',
+    label: 'Account',
+    modules: [
+      { id: 'my-account', label: 'My Account', iconName: 'profile', href: '/info/admin/account' },
+    ],
+  },
+]
+
 export default function AdminSidebar(props) {
   return (
     <Suspense fallback={(
@@ -328,7 +385,9 @@ function AdminSidebarContent({ user, roleLabel: pageRoleLabel = 'System Administ
   const staffHomePath = getStaffHomePath(userRole)
   const navigationSections = userRole === STAFF_ROLES.ADMIN
     ? adminNavigationSections
-    : staffNavigationSections
+    : userRole === STAFF_ROLES.MODERATOR
+      ? moderatorNavigationSections
+      : staffNavigationSections
   const filteredSections = navigationSections
     .map((section) => ({
       ...section,
@@ -479,6 +538,7 @@ function AdminSidebarContent({ user, roleLabel: pageRoleLabel = 'System Administ
             alt=""
             fill
             sizes={isCollapsed ? '5rem' : '(max-width: 1023px) 95vw, 18rem'}
+            loading="eager"
             quality={75}
             className="admin-sidebar-scenic-image"
           />

@@ -50,7 +50,7 @@ test('banned appeals use rate-limited one-time hashed links and server-validated
 test('appeal review decisions record history and enforce active staff review through the database', () => {
   const migration = read('supabase', 'migrations', '143_automated_suspension_appeals.sql')
   const api = read('src', 'app', '(subsystems)', 'info', 'api', 'admin', 'moderation', 'route.js')
-  const page = read('src', 'app', '(subsystems)', 'info', 'admin', 'moderation', 'page.js')
+  const page = read('src', 'app', '(subsystems)', 'info', 'admin', '(moderator)', 'moderation', 'page.js')
 
   assert.match(migration, /CREATE TABLE IF NOT EXISTS public\.moderation_appeal_reviews/)
   assert.match(migration, /An active authorized staff reviewer is required/)

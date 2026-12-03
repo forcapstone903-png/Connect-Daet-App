@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import SettingsShell from '../settings/_components/SettingsShell';
+import SettingsShell from '@/app/(subsystems)/info/admin/(shared)/settings/_components/SettingsShell';
 import { AdminFormSkeleton } from '@/app/(subsystems)/info/components/admin';
 import { DEFAULT_NOTIFICATION_SETTINGS } from '@/lib/siteSettings.mjs';
 

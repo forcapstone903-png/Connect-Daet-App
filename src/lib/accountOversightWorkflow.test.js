@@ -21,7 +21,7 @@ test('Account Oversight is available to staff roles with role-specific action li
   assert.equal(canAccessAdminApi('admin', '/info/api/admin/account-oversight', 'PATCH'), true)
 
   const route = read('src', 'app', '(subsystems)', 'info', 'api', 'admin', 'account-oversight', 'route.js')
-  const page = read('src', 'app', '(subsystems)', 'info', 'admin', 'account-oversight', 'page.js')
+  const page = read('src', 'app', '(subsystems)', 'info', 'admin', '(shared)', 'account-oversight', 'page.js')
   assert.match(route, /authorizeAdminApi\(request\)/)
   assert.match(route, /role === 'tourism_officer'/)
   assert.match(route, /role === 'moderator' && action !== 'set_status'/)
@@ -31,6 +31,17 @@ test('Account Oversight is available to staff roles with role-specific action li
   assert.match(route, /admin_account_oversight_action/)
   assert.match(page, /statusOptions=\{role === 'moderator' \? \['suspended', 'banned'\]/)
   assert.match(page, /Review suspension case/)
+})
+
+test('Moderator navigation is task-oriented and exposes Account Oversight', () => {
+  const sidebar = read('src', 'app', '(subsystems)', 'info', 'components', 'AdminSidebar.js')
+
+  assert.match(sidebar, /const moderatorNavigationSections/)
+  assert.match(sidebar, /label: 'Work Queue'/)
+  assert.match(sidebar, /label: 'Account Oversight'/)
+  assert.match(sidebar, /label: 'Suspension Appeals'/)
+  assert.match(sidebar, /label: 'Community Posts'/)
+  assert.match(sidebar, /label: 'Inquiries'/)
 })
 
 test('Permanent bans, exceptional suspensions, lifting, and reversal are audited admin transactions', () => {
@@ -52,7 +63,7 @@ test('Permanent bans, exceptional suspensions, lifting, and reversal are audited
 test('Account status and audit history cannot be directly changed by authenticated clients', () => {
   const migration = read('supabase', 'migrations', '142_system_administrator_account_oversight.sql')
   const usersApi = read('src', 'app', '(subsystems)', 'info', 'api', 'admin', 'users', 'route.js')
-  const usersPage = read('src', 'app', '(subsystems)', 'info', 'admin', 'users', 'page.js')
+  const usersPage = read('src', 'app', '(subsystems)', 'info', 'admin', '(shared)', 'users', 'page.js')
   const moderationApi = read('src', 'app', '(subsystems)', 'info', 'api', 'admin', 'moderation', 'route.js')
 
   assert.match(migration, /Account status changes must use the authorized review workflow/)
@@ -71,8 +82,8 @@ test('Tourism Officer permanent-ban decisions are routed through administrator a
 })
 
 test('Account status dropdown routes supported changes through audited actions instead of direct writes', () => {
-  const page = read('src', 'app', '(subsystems)', 'info', 'admin', 'account-oversight', 'page.js')
-  const usersPage = read('src', 'app', '(subsystems)', 'info', 'admin', 'users', 'page.js')
+  const page = read('src', 'app', '(subsystems)', 'info', 'admin', '(shared)', 'account-oversight', 'page.js')
+  const usersPage = read('src', 'app', '(subsystems)', 'info', 'admin', '(shared)', 'users', 'page.js')
   const api = read('src', 'app', '(subsystems)', 'info', 'api', 'admin', 'account-oversight', 'route.js')
   const statusControl = read('src', 'app', '(subsystems)', 'info', 'components', 'admin', 'AccountStatusSelect.js')
 

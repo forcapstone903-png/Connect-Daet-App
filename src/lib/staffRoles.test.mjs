@@ -92,11 +92,14 @@ test('moderator reaches community pages only', () => {
   assert.equal(canAccessAdminPage(role, '/info/admin/forum-submissions'), true)
   assert.equal(canAccessAdminPage(role, '/info/admin/suspension-reviews'), true)
   assert.equal(canAccessAdminPage(role, '/info/admin/blogs?status=all'), true)
+  assert.equal(canAccessAdminPage(role, '/info/admin/dashboard-spotlight'), true)
   assert.equal(canAccessAdminPage(role, '/info/admin/forum'), true)
   assert.equal(canAccessAdminPage(role, '/info/admin/users'), true)
   assert.equal(canAccessAdminApi(role, '/info/api/admin/moderation/user-content', 'DELETE'), true)
   assert.equal(canAccessAdminApi(role, '/info/api/admin/suspension-reviews', 'GET'), true)
   assert.equal(canAccessAdminApi(role, '/info/api/admin/suspension-reviews', 'POST'), true)
+  assert.equal(canAccessAdminApi(role, '/info/api/admin/dashboard-spotlight', 'GET'), true)
+  assert.equal(canAccessAdminApi(role, '/info/api/admin/dashboard-spotlight', 'PUT'), true)
   assert.equal(canAccessAdminApi('tourism_officer', '/info/api/admin/suspension-reviews', 'GET'), false)
   assert.equal(canAccessAdminApi(role, '/info/api/admin/events', 'DELETE'), false)
   assert.equal(canAccessAdminPage(role, '/info/admin/announcement'), true)
@@ -112,6 +115,10 @@ test('moderator reaches community pages only', () => {
   assert.equal(canAccessAdminPage(role, '/info/admin/settings'), false)
   assert.equal(canAccessAdminPage(role, '/info/admin/activity-logs'), false)
   assert.equal(canAccessAdminPage('tourism_officer', '/info/admin/announcement'), false)
+  assert.equal(canAccessAdminPage('tourism_officer', '/info/admin/dashboard-spotlight'), true)
+  assert.equal(canAccessAdminApi('tourism_officer', '/info/api/admin/dashboard-spotlight', 'PUT'), true)
+  assert.equal(canAccessAdminPage('tourist', '/info/admin/dashboard-spotlight'), false)
+  assert.equal(canAccessAdminApi('tourist', '/info/api/admin/dashboard-spotlight', 'PUT'), false)
 })
 
 test('moderation discussion controls are available to moderators and tourism officers', () => {
@@ -244,7 +251,7 @@ test('super-admin sidebar is focused on system administration', () => {
     assert.ok(adminNavigation.includes(href), href)
   }
   assert.doesNotMatch(adminNavigation, /href: '\/info\/admin\/(blogs|tourist-spots|events|forum|feedback|moderation)/)
-  assert.match(source, /userRole === STAFF_ROLES\.ADMIN\s*\?\s*adminNavigationSections\s*:\s*staffNavigationSections/)
+  assert.match(source, /userRole === STAFF_ROLES\.ADMIN\s*\?\s*adminNavigationSections\s*:\s*userRole === STAFF_ROLES\.MODERATOR\s*\?\s*moderatorNavigationSections\s*:\s*staffNavigationSections/)
 })
 
 test('moderator and tourism officer sidebars show only administration settings', () => {

@@ -18,7 +18,7 @@
   max-width: none;
   height: 100dvh;
   margin-right: 0;
-  padding: 24px;
+  padding: var(--page-padding);
   overflow-y: auto;
   overscroll-behavior-y: contain;
   background: #0f1929 !important;
@@ -91,7 +91,7 @@
 }
 
 .admin-command-center .dc-section {
-  margin-top: 24px;
+  margin-top: var(--section-gap);
 }
 
 .admin-command-center .dc-section-heading {
@@ -157,7 +157,7 @@
 .admin-command-center .dc-grid {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
-  gap: 16px;
+  gap: var(--column-gap);
 }
 
 .admin-command-center .dc-span-12 { grid-column: span 12; }
@@ -177,7 +177,7 @@
 }
 
 .admin-command-center .dc-panel-pad {
-  padding: 16px;
+  padding: var(--card-padding);
 }
 
 .admin-command-center .dc-panel-title {
@@ -678,7 +678,7 @@ html.dark .admin-command-center .dc-notification-empty {
 @media (max-width: 767px) {
   .admin-command-center .admin-command-main {
     height: 100dvh;
-    padding: 68px 16px 20px;
+    padding: 68px var(--page-padding) var(--space-5);
   }
 
   .admin-command-center .admin-command-header {
@@ -744,7 +744,7 @@ html.dark .admin-command-center .dc-notification-empty {
 
   .admin-command-center .dc-panel-pad,
   .admin-command-center .dc-attention {
-    padding: 13px;
+    padding: var(--card-padding);
   }
 }
 

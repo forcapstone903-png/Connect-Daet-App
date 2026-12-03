@@ -102,8 +102,29 @@ test credentials or auth session were available.
 
 - Authenticated user dashboard, profile, messaging, editor, settings, and
   notification layouts were not visually checked with a live session.
-- Authenticated admin/moderator screens remain outside the approved scope.
+- Authenticated admin/moderator screens were not visually checked because no
+  authenticated test session was available.
 - Custom 639/700/900/1023px rules in global/user CSS remain for later targeted
   cleanup; only the audited user/visitor shell behavior was changed.
 - Realtime or database-backed content availability was not used to determine
   layout correctness.
+
+## Follow-up responsive hardening
+
+- The admin sidebar offset now defaults to `0rem` below 1024px and `18rem` at
+  wider breakpoints, preventing a mobile first-paint content offset while
+  retaining the existing client-managed collapsed desktop width.
+- Added a Playwright regression test covering 11 public/auth routes at 320,
+  375, 390, 430, 768, 1024, 1280, 1440, and 1920px. It checks document-level
+  horizontal overflow and the responsive admin sidebar-width token.
+
+Validation:
+
+- `npm.cmd run build`: pass; 136 static pages generated.
+- Targeted nine-width Playwright test: pass; all 99 route/viewport pairs.
+- Targeted ESLint, CSS parsing, and `git diff --check`: pass.
+- The test server emitted non-fatal maintenance-status lookup timeout messages;
+  the app allowed requests through and the test completed successfully.
+
+Authenticated user/admin layouts still need visual verification with a valid
+test session.

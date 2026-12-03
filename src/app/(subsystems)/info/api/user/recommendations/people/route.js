@@ -78,8 +78,23 @@ export async function POST(request) {
       return privacyLevel === 'public' || followedIds.has(user.id)
     }).map((user) => user.id)
 
+    const { data: followerRows, error: followerCountsError } = visibleCandidateIds.length
+      ? await adminSupabase.from('user_follows').select('following_id').in('following_id', visibleCandidateIds)
+      : { data: [], error: null }
+    if (followerCountsError) throw followerCountsError
+
+    const followerCounts = Object.fromEntries(visibleCandidateIds.map((id) => [id, 0]))
+    for (const { following_id: candidateId } of followerRows || []) {
+      followerCounts[candidateId] = (followerCounts[candidateId] || 0) + 1
+    }
+
     if (!visibleCandidateIds.length || !followedIds.size) {
-      return respond({ success: true, visible_user_ids: visibleCandidateIds, mutual_follower_user_ids: [] })
+      return respond({
+        success: true,
+        visible_user_ids: visibleCandidateIds,
+        mutual_follower_user_ids: [],
+        follower_counts: followerCounts,
+      })
     }
 
     const { data: mutualRows, error: mutualError } = await adminSupabase
@@ -98,7 +113,12 @@ export async function POST(request) {
       .sort((left, right) => mutualCounts.get(right) - mutualCounts.get(left)
         || candidateIds.indexOf(left) - candidateIds.indexOf(right))
 
-    return respond({ success: true, visible_user_ids: visibleCandidateIds, mutual_follower_user_ids: mutualFollowerUserIds })
+    return respond({
+      success: true,
+      visible_user_ids: visibleCandidateIds,
+      mutual_follower_user_ids: mutualFollowerUserIds,
+      follower_counts: followerCounts,
+    })
   } catch (error) {
     console.error('People recommendation lookup failed:', error)
     return respond({ success: false, message: 'Unable to load people recommendations right now.' }, 500)

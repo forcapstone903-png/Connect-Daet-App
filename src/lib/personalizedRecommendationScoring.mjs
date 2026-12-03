@@ -47,6 +47,13 @@ export function normalizePopularity(value, maxValue) {
   return clamp100((amount / maximum) * 100)
 }
 
+export const MIN_POPULAR_SUGGESTION_FOLLOWERS = 10
+
+export function isEligiblePeopleSuggestion(person) {
+  return person?.shares_interests === true
+    || Number(person?.follower_count) >= MIN_POPULAR_SUGGESTION_FOLLOWERS
+}
+
 export function scorePeople({ interests = 0, mutual = 0, activity = 0, popularity = 0 }) {
   return interests * 0.55 + mutual * 0.20 + activity * 0.15 + popularity * 0.10
 }

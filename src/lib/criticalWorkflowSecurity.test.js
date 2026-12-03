@@ -159,7 +159,7 @@ test('moderation appeals are bound to the signed-in user and forum replies use s
   assert.match(appealMigration, /review_user_moderation_appeal/)
   assert.match(appealMigration, /GRANT EXECUTE ON FUNCTION public\.review_user_moderation_appeal/)
   assert.match(appealMigration, /CREATE TRIGGER tr_flag_profanity_content AFTER INSERT OR UPDATE/)
-  assert.match(forumPage, /fetch\('\/info\/api\/forum-replies'/)
+  assert.match(forumPage, /\.from\('forum_replies'\)[\s\S]*?\.eq\('status', 'active'\)/)
   assert.doesNotMatch(forumPage, /\.from\('forum_replies'\)\.insert\(/)
   assert.match(replyRoute, /getActiveCommentRestriction\(adminSupabase, userId\)/)
   assert.match(replyRoute, /LOCKED_THREAD_STATUSES = new Set\(\['locked', 'closed', 'archived'\]\)/)
@@ -190,8 +190,8 @@ test('comment mutes are enforced by the API and database for blogs and forums', 
 
 test('moderator dashboard summarizes actionable queues and links to their tabs', () => {
   const moderationApi = read('src', 'app', '(subsystems)', 'info', 'api', 'admin', 'moderation', 'route.js')
-  const dashboard = read('src', 'app', '(subsystems)', 'info', 'admin', 'moderator-dashboard', 'page.js')
-  const moderationPage = read('src', 'app', '(subsystems)', 'info', 'admin', 'moderation', 'page.js')
+  const dashboard = read('src', 'app', '(subsystems)', 'info', 'admin', '(moderator)', 'moderator-dashboard', 'page.js')
+  const moderationPage = read('src', 'app', '(subsystems)', 'info', 'admin', '(moderator)', 'moderation', 'page.js')
 
   assert.match(moderationApi, /pendingForumTopics/)
   assert.doesNotMatch(moderationApi, /pendingForumReplies|pendingComments|pendingBlogComments/)
@@ -230,7 +230,7 @@ test('users can report accounts, posts, forum discussions, reviews, comments, an
 
 test('moderator account reports require investigation data or audited, reasoned restrictions', () => {
   const moderationApi = read('src', 'app', '(subsystems)', 'info', 'api', 'admin', 'moderation', 'route.js')
-  const moderationPage = read('src', 'app', '(subsystems)', 'info', 'admin', 'moderation', 'page.js')
+  const moderationPage = read('src', 'app', '(subsystems)', 'info', 'admin', '(moderator)', 'moderation', 'page.js')
   const reviewApi = read('src', 'app', '(subsystems)', 'info', 'api', 'admin', 'moderation', 'suspension-review', 'route.js')
   const investigationMigration = read('supabase', 'migrations', '140_moderator_account_investigations.sql')
 
@@ -252,7 +252,7 @@ test('moderator account reports require investigation data or audited, reasoned 
 
 test('Tourism Officer review API and page include all four authorized review actions', () => {
   const reviewApi = read('src', 'app', '(subsystems)', 'info', 'api', 'admin', 'moderation', 'suspension-review', 'route.js')
-  const reviewPage = read('src', 'app', '(subsystems)', 'info', 'admin', 'suspension-cases', 'page.js')
+  const reviewPage = read('src', 'app', '(subsystems)', 'info', 'admin', '(tourism-officer)', 'suspension-cases', 'page.js')
   const migration = read('supabase', 'migrations', '141_tourism_officer_suspension_review.sql')
 
   for (const action of ['approve_suspension', 'reject_recommendation', 'return_for_investigation', 'escalate_to_administrator']) {
@@ -293,7 +293,7 @@ test('Tourism Officer review decisions notify and audit through the investigatio
 })
 
 test('administrator escalation notifications deep-link to the pending review', () => {
-  const moderationPage = read('src', 'app', '(subsystems)', 'info', 'admin', 'moderation', 'page.js')
+  const moderationPage = read('src', 'app', '(subsystems)', 'info', 'admin', '(moderator)', 'moderation', 'page.js')
   const decisionMigration = read('supabase', 'migrations', '130_moderator_review_decisions.sql')
 
   assert.match(decisionMigration, /reviewReportId=/)
@@ -349,7 +349,7 @@ test('login exposes deletion dates and ban reasons only after valid credentials'
 test('account suspension appeals reuse the appeal table with private evidence and audited decisions', () => {
   const appealApi = read('src', 'app', '(subsystems)', 'info', 'api', 'user', 'moderation-appeals', 'route.js')
   const moderationApi = read('src', 'app', '(subsystems)', 'info', 'api', 'admin', 'moderation', 'route.js')
-  const moderationPage = read('src', 'app', '(subsystems)', 'info', 'admin', 'moderation', 'page.js')
+  const moderationPage = read('src', 'app', '(subsystems)', 'info', 'admin', '(moderator)', 'moderation', 'page.js')
   const appealPage = read('src', 'app', '(subsystems)', 'info', 'user', 'moderation-appeals', 'page.js')
   const evidenceHelper = read('src', 'lib', 'moderationAppealEvidence.mjs')
   const migration = read('supabase', 'migrations', '131_account_suspension_appeals.sql')
@@ -373,7 +373,7 @@ test('account suspension appeals reuse the appeal table with private evidence an
 
 test('lifting restrictions preserves history and atomically restores permissions with notices', () => {
   const moderationApi = read('src', 'app', '(subsystems)', 'info', 'api', 'admin', 'moderation', 'route.js')
-  const moderationPage = read('src', 'app', '(subsystems)', 'info', 'admin', 'moderation', 'page.js')
+  const moderationPage = read('src', 'app', '(subsystems)', 'info', 'admin', '(moderator)', 'moderation', 'page.js')
   const emailHelper = read('src', 'lib', 'moderatorReviewEmail.js')
   const migration = read('supabase', 'migrations', '133_restriction_lift_history.sql')
 
@@ -469,8 +469,8 @@ test('moderation RLS helpers authorize only active staff and retain deduplicatio
 
 test('moderator blog unpublishing accepts an optional note and notifies the author', () => {
   const moderationApi = read('src', 'app', '(subsystems)', 'info', 'api', 'admin', 'moderation', 'route.js')
-  const moderationPage = read('src', 'app', '(subsystems)', 'info', 'admin', 'moderation', 'page.js')
-  const blogPage = read('src', 'app', '(subsystems)', 'info', 'admin', 'blog', 'page.js')
+  const moderationPage = read('src', 'app', '(subsystems)', 'info', 'admin', '(moderator)', 'moderation', 'page.js')
+  const blogPage = read('src', 'app', '(subsystems)', 'info', 'admin', '(shared)', 'blog', 'page.js')
   const notificationHelper = read('src', 'lib', 'contentDeletionNotifications.mjs')
 
   assert.match(moderationApi, /action === 'unpublish-blogs'/)
@@ -488,8 +488,8 @@ test('staff deletion workflows notify authors for user content across dashboards
   const moderationRoute = read('src', 'app', '(subsystems)', 'info', 'api', 'admin', 'moderation', 'route.js')
   const commentRoute = read('src', 'app', '(subsystems)', 'info', 'api', 'admin', 'moderation', 'comments', 'route.js')
   const userContentRoute = read('src', 'app', '(subsystems)', 'info', 'api', 'admin', 'moderation', 'user-content', 'route.js')
-  const eventPage = read('src', 'app', '(subsystems)', 'info', 'admin', 'events', 'page.js')
-  const tourismPage = read('src', 'app', '(subsystems)', 'info', 'admin', 'tourism-dashboard', 'page.js')
+  const eventPage = read('src', 'app', '(subsystems)', 'info', 'admin', '(tourism-officer)', 'events', 'page.js')
+  const tourismPage = read('src', 'app', '(subsystems)', 'info', 'admin', '(tourism-officer)', 'tourism-dashboard', 'page.js')
 
   assert.match(notificationHelper, /info_notifications'\)\.insert/)
   for (const route of [blogRoute, forumRoute, eventRoute, moderationRoute, commentRoute, userContentRoute]) {
@@ -544,8 +544,8 @@ test('community guidelines are public-read and moderator-write only', () => {
 test('moderated community submissions notify moderators but comments do not enter approval queues', () => {
   const notificationHelper = read('src', 'lib', 'adminNotifications.js')
   const sidebar = read('src', 'app', '(subsystems)', 'info', 'components', 'AdminSidebar.js')
-  const inbox = read('src', 'app', '(subsystems)', 'info', 'admin', 'moderation', 'notifications', 'page.js')
-  const dashboard = read('src', 'app', '(subsystems)', 'info', 'admin', 'moderator-dashboard', 'page.js')
+  const inbox = read('src', 'app', '(subsystems)', 'info', 'admin', '(moderator)', 'moderation', 'notifications', 'page.js')
+  const dashboard = read('src', 'app', '(subsystems)', 'info', 'admin', '(moderator)', 'moderator-dashboard', 'page.js')
   const forumRoute = read('src', 'app', '(subsystems)', 'info', 'api', 'posts', 'route.js')
   const replyRoute = read('src', 'app', '(subsystems)', 'info', 'api', 'forum-replies', 'route.js')
   const commentRoute = read('src', 'app', '(subsystems)', 'info', 'api', 'comments', 'route.js')
@@ -600,7 +600,7 @@ test('admin account deletion is scheduled, authorized, and never directly delete
     'users',
     'route.js'
   )
-  const page = read('src', 'app', '(subsystems)', 'info', 'admin', 'users', 'page.js')
+  const page = read('src', 'app', '(subsystems)', 'info', 'admin', '(shared)', 'users', 'page.js')
   const migration = read('supabase', 'migrations', '087_admin_scheduled_account_deletion.sql')
   const recovery = read('src', 'app', '(subsystems)', 'info', '(auth)', 'account-recovery', 'page.js')
 
@@ -652,6 +652,7 @@ test('popular destinations are calculated from consented detail-page views inste
     '(subsystems)',
     'info',
     'admin',
+    '(admin)',
     'dashboard',
     'page.js'
   )
@@ -717,6 +718,7 @@ test('tourist spot view counts are deduplicated by signed-in account', () => {
     '(subsystems)',
     'info',
     'admin',
+    '(tourism-officer)',
     'tourist-spots',
     'page.js'
   )
