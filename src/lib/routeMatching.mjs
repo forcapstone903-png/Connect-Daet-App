@@ -1,11 +1,16 @@
-function normalizePath(path) {
+export function normalizeRoutePath(path) {
   const pathname = String(path || '/').split(/[?#]/, 1)[0] || '/'
   const normalized = pathname.replace(/\/+$/, '')
   return normalized || '/'
 }
 
 function getPathFromHref(href) {
-  return normalizePath(href)
+  return normalizeRoutePath(href)
+}
+
+function getQueryFromHref(href) {
+  const hrefWithoutHash = String(href || '').split('#', 1)[0]
+  return hrefWithoutHash.split('?').slice(1).join('?')
 }
 
 function matchesPath(pathname, targetPath, exact) {
@@ -24,7 +29,7 @@ function toSearchParams(value) {
 }
 
 function matchesQuery(item, searchParams) {
-  const hrefQuery = String(item.href || '').split('?')[1] || ''
+  const hrefQuery = getQueryFromHref(item.href)
   const expectedParams = new URLSearchParams(hrefQuery)
 
   for (const [key, value] of expectedParams) {
@@ -45,11 +50,14 @@ function matchesQuery(item, searchParams) {
 }
 
 export function getActiveNavigationHref(pathname, items, currentSearchParams) {
-  const currentPath = normalizePath(pathname)
-  const searchParams = toSearchParams(currentSearchParams)
+  const currentPath = normalizeRoutePath(pathname)
+  const searchParams = currentSearchParams === undefined
+    ? new URLSearchParams(getQueryFromHref(pathname))
+    : toSearchParams(currentSearchParams)
   const matches = []
 
   for (const item of items || []) {
+    const hrefPath = getPathFromHref(item.href)
     const targetPaths = (item.matchPaths || [item.href])
       .filter(Boolean)
       .map(getPathFromHref)
@@ -57,11 +65,11 @@ export function getActiveNavigationHref(pathname, items, currentSearchParams) {
       .filter((targetPath) => matchesPath(currentPath, targetPath, item.exact))
       .sort((left, right) => right.length - left.length)[0]
 
-    if (!matchedPath || !matchesQuery(item, searchParams)) continue
+    if (!matchedPath || (matchedPath === hrefPath && !matchesQuery(item, searchParams))) continue
     matches.push({
       href: item.href,
       pathLength: matchedPath.length,
-      queryLength: new URLSearchParams(String(item.href || '').split('?')[1] || '').size,
+      queryLength: new URLSearchParams(getQueryFromHref(item.href)).size,
       exact: Boolean(item.exact),
     })
   }

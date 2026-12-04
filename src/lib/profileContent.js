@@ -14,13 +14,12 @@ export function filterProfilePosts(posts, tab) {
 }
 
 export function getProfileContentTabs(posts) {
-  const tabs = ['Overview']
-  const contentTabs = ['All', 'Posts', 'Blogs', 'Forums', 'Travel', 'Photos', 'Videos']
+  const tabs = ['Overview', 'All', 'Blogs', 'Photos', 'Reposts']
+  const contentTabs = ['Posts', 'Forums', 'Travel', 'Videos']
 
   for (const tab of contentTabs) {
     if (filterProfilePosts(posts, tab).length > 0) tabs.push(tab)
   }
 
-  tabs.push('Reposts')
   return tabs
 }

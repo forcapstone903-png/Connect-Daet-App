@@ -8,8 +8,8 @@ const MAX_PREVIEW = 4;
 
 /**
  * Shared post-image gallery (feed card + profile walls).
- * - Shows at most 4 preview tiles; the 4th carries a "+N" overlay when the
- *   post contains more images (N = total - 4).
+ * - Shows at most 4 preview tiles; the 4th carries a "+N More Photos" overlay
+ *   when the post contains more images (N = total - 4).
  * - Clicking tiles 1-4 opens the shared lightbox at that image's index with
  *   the COMPLETE image list.
  * - When `detailHref` is provided, clicking the "+N / See more" tile instead
@@ -30,11 +30,6 @@ export default function PostMediaGallery({ images, resolveUrl = (url) => url, de
   const total = safeImages.length;
   const preview = safeImages.slice(0, MAX_PREVIEW);
   const hiddenCount = total - preview.length; // +N shown on the 4th tile
-  const openViewer = (event, index) => {
-    event.preventDefault();
-    event.stopPropagation();
-    setViewer({ startIndex: index });
-  };
   const handleTileClick = (event, index, showOverlay) => {
     event.preventDefault();
     event.stopPropagation();
@@ -48,12 +43,6 @@ export default function PostMediaGallery({ images, resolveUrl = (url) => url, de
 
   const gridClass = preview.length === 1 ? 'grid-cols-1' : 'grid-cols-2';
 
-  const tileAspect =
-    preview.length === 1 ? 'aspect-[16/10]'
-      : preview.length === 2 ? 'aspect-[4/3]'
-        : preview.length === 3 ? 'aspect-[16/9]'
-          : 'aspect-square';
-
   return (
     <div
       className="overflow-hidden rounded-2xl"
@@ -61,9 +50,8 @@ export default function PostMediaGallery({ images, resolveUrl = (url) => url, de
       role="group"
       aria-label={`Post images (${total})`}
     >
-      <div className={`grid gap-0.5 ${gridClass}`}>
+      <div className={`grid gap-1 ${gridClass}`}>
         {preview.map((image, index) => {
-          const isCoverTile = preview.length === 3 && index === 0;
           const showOverlay = hiddenCount > 0 && index === preview.length - 1;
           return (
             <button
@@ -73,7 +61,7 @@ export default function PostMediaGallery({ images, resolveUrl = (url) => url, de
               aria-label={showOverlay
                 ? (detailHref ? `See all ${total} images on the post page` : `Show all ${total} images`)
                 : `Open image ${index + 1} of ${total}`}
-              className={`group relative w-full cursor-zoom-in overflow-hidden bg-slate-100 dark:bg-[#1b2638] ${isCoverTile ? 'col-span-2' : ''} ${preview.length === 1 ? 'rounded-2xl' : ''} ${tileAspect}`}
+              className="group relative aspect-[4/3] min-w-0 w-full cursor-zoom-in overflow-hidden bg-slate-100 dark:bg-[#1b2638]"
             >
               <img
                 src={resolveUrl(image.url)}
@@ -84,9 +72,8 @@ export default function PostMediaGallery({ images, resolveUrl = (url) => url, de
                 className="h-full w-full object-cover transition duration-300 group-hover:brightness-90"
               />
               {showOverlay && (
-                <span className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/55 text-white transition group-hover:bg-black/70">
-                  <span className="text-2xl font-extrabold leading-none tabular-nums">+{hiddenCount}</span>
-                  <span className="text-[11px] font-semibold uppercase tracking-wide opacity-90">See more</span>
+                <span className="absolute inset-0 flex items-center justify-center bg-black/55 px-2 text-center text-sm font-bold text-white transition group-hover:bg-black/70 sm:text-base">
+                  +{hiddenCount} More Photos
                 </span>
               )}
             </button>

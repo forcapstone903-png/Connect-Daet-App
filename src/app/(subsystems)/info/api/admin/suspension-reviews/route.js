@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
 import { authorizeAdminApi } from '@/lib/adminApiAuth'
 import { isValidUuid } from '@/lib/uuid'
+import { normalizeStaffRole } from '@/lib/staffRoles.mjs'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -9,6 +10,7 @@ export const runtime = 'nodejs'
 const NO_STORE = { 'Cache-Control': 'private, no-store, no-cache, must-revalidate' }
 const REVIEW_STATUSES = ['pending', 'approved', 'rejected', 'modified', 'needs_information', 'cancelled']
 const DECISIONS = ['uphold', 'lift', 'modify', 'request_info']
+const MISSING_SCHEMA_CODES = new Set(['42P01', '42703', 'PGRST204', 'PGRST205'])
 
 const REPORTED_CONTENT_TABLES = {
   content_comments: { select: 'id, body, content_type, content_id', label: 'Comment' },
@@ -92,6 +94,79 @@ async function loadReportedContent(client, reports) {
   }))
 }
 
+async function loadAccountContent(client, userId, view, page, pageSize) {
+  if (view === 'profile') {
+    const [userResult, profileResult] = await Promise.all([
+      client.from('info_users')
+        .select('id, full_name, username, email, user_type, status, bio, city, country, profile_image_url, created_at')
+        .eq('id', userId)
+        .maybeSingle(),
+      client.from('profiles')
+        .select('full_name, bio, city, country, profile_image_url')
+        .eq('user_id', userId)
+        .maybeSingle(),
+    ])
+    if (userResult.error) throw userResult.error
+    if (profileResult.error) throw profileResult.error
+    if (!userResult.data) return respond({ success: false, message: 'User account not found.' }, 404)
+
+    const user = userResult.data
+    const profile = profileResult.data || {}
+    return respond({
+      success: true,
+      view,
+      profile: {
+        ...user,
+        full_name: profile.full_name || user.full_name,
+        bio: profile.bio || user.bio,
+        city: profile.city || user.city,
+        country: profile.country || user.country,
+        profile_image_url: profile.profile_image_url || user.profile_image_url,
+      },
+    })
+  }
+
+  const views = {
+    blogs: {
+      table: 'info_blogs',
+      authorColumn: 'created_by',
+      select: 'id, title, content, status, approval_status, category, created_at, published_at',
+    },
+    community: {
+      table: 'info_user_posts',
+      authorColumn: 'user_id',
+      select: 'id, title, content, status, created_at',
+    },
+    forums: {
+      table: 'forum_threads',
+      authorColumn: 'created_by',
+      select: 'id, title, content, status, created_at',
+    },
+  }
+  const config = views[view]
+  if (!config) return respond({ success: false, message: 'Choose a valid account content view.' }, 400)
+
+  const { data, error, count } = await client.from(config.table)
+    .select(config.select, { count: 'exact' })
+    .eq(config.authorColumn, userId)
+    .order('created_at', { ascending: false })
+    .range((page - 1) * pageSize, page * pageSize - 1)
+  if (error) throw error
+
+  const total = count || 0
+  return respond({
+    success: true,
+    view,
+    items: data || [],
+    pagination: {
+      page,
+      pageSize,
+      total,
+      pageCount: Math.ceil(total / pageSize),
+    },
+  })
+}
+
 export async function GET(request) {
   const authorization = authorizeAdminApi(request)
   if (authorization.response) return authorization.response
@@ -101,6 +176,27 @@ export async function GET(request) {
 
   try {
     const { searchParams } = new URL(request.url)
+    const userId = searchParams.get('userId')
+    if (userId) {
+      const role = normalizeStaffRole(authorization.session.role)
+      if (!['admin', 'moderator'].includes(role)) {
+        return respond({ success: false, message: 'Only moderators and administrators can view account content.' }, 403)
+      }
+      if (!isValidUuid(userId)) return respond({ success: false, message: 'A valid user id is required.' }, 400)
+
+      const view = searchParams.get('view') || 'profile'
+      const requestedPage = Number.parseInt(searchParams.get('page') || '1', 10)
+      const requestedPageSize = Number.parseInt(searchParams.get('pageSize') || '10', 10)
+      const page = Number.isInteger(requestedPage) ? Math.max(1, requestedPage) : 1
+      const pageSize = Number.isInteger(requestedPageSize) ? Math.min(20, Math.max(1, requestedPageSize)) : 10
+      try {
+        return await loadAccountContent(client, userId, view, page, pageSize)
+      } catch (error) {
+        console.error('Moderator account content lookup failed:', error)
+        return respond({ success: false, message: 'Unable to load the selected account profile or posts.' }, 500)
+      }
+    }
+
     const status = searchParams.get('status')
     if (status && !REVIEW_STATUSES.includes(status)) {
       return respond({ success: false, message: 'The requested review status is invalid.' }, 400)
@@ -203,6 +299,12 @@ export async function GET(request) {
     })
   } catch (error) {
     console.error('Suspension reviews load failed:', error)
+    if (MISSING_SCHEMA_CODES.has(error?.code)) {
+      return respond({
+        success: false,
+        message: 'Suspension review database schema is missing or stale. Apply migration 146_account_suspension_reviews.sql and refresh the API schema.',
+      }, 503)
+    }
     return respond({ success: false, message: 'Unable to load suspension reviews and case evidence.' }, 500)
   }
 }

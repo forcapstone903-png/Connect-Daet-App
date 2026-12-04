@@ -98,9 +98,9 @@ export default function CommunityGuidelinesEditorPage() {
         {message ? <p className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700" role="status">{message}</p> : null}
         <AdminPanel title="Public guidelines" description="Changes are immediately visible on the public Community Guidelines page.">
           {loading ? (
-            <div className="space-y-3" aria-label="Loading community guidelines">
-              <div className="h-4 w-32 animate-pulse rounded-full bg-slate-100" />
-              <div className="h-80 w-full animate-pulse rounded-xl bg-slate-100" />
+            <div className="w-full min-w-0 max-w-full space-y-3" aria-label="Loading community guidelines">
+              <div className="h-4 w-32 max-w-full animate-pulse rounded-full bg-slate-100" />
+              <div className="h-80 w-full min-w-0 animate-pulse rounded-xl bg-slate-100" />
             </div>
           ) : (
             <>

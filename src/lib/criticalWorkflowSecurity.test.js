@@ -188,6 +188,49 @@ test('comment mutes are enforced by the API and database for blogs and forums', 
   assert.match(migration, /muted from commenting/)
 })
 
+test('comment authors can delete their own comments without deleting others', () => {
+  const commentApi = read('src', 'app', '(subsystems)', 'info', 'api', 'comments', 'route.js')
+  const blogCommentApi = read('src', 'app', '(subsystems)', 'info', 'api', 'blog-comments', 'route.js')
+  const commentsComponent = read('src', 'app', '(subsystems)', 'info', 'components', 'user', 'Comments.js')
+  const blogPage = read('src', 'app', '(subsystems)', 'info', 'user', 'blogs', '[id]', 'page.js')
+
+  assert.match(commentApi, /const isCommentAuthor = comment\.user_id === session\.user_id/)
+  assert.match(commentApi, /if \(!isAdmin && !isCommentAuthor && contentOwnerId !== session\.user_id\)/)
+  assert.match(blogCommentApi, /const isCommentAuthor = comment\.user_id === session\.user_id/)
+  assert.match(blogCommentApi, /if \(!isAdmin && !isCommentAuthor && blog\.created_by !== session\.user_id\)/)
+  assert.match(commentsComponent, /const canDelete = Boolean\(userId && \(isAdmin \|\| isOwner \|\| userId === contentOwnerId\)\)/)
+  assert.match(blogPage, /isAdmin \|\| userId === articleAuthorId \|\| userId === comment\.user_id/)
+})
+
+test('configured profanity matches are hidden and notify authors and moderators', () => {
+  const migration = read('supabase', 'migrations', '158_hide_profanity_matches_for_review.sql')
+  const moderationPage = read('src', 'app', '(subsystems)', 'info', 'admin', '(moderator)', 'moderation', 'page.js')
+  const postRoute = read('src', 'app', '(subsystems)', 'info', 'api', 'posts', 'route.js')
+  const socialModerationService = read('src', 'lib', 'socialPostModerationService.mjs')
+  const blogRoute = read('src', 'app', '(subsystems)', 'info', 'api', 'user', 'blogs', 'route.js')
+  const blogCommentRoute = read('src', 'app', '(subsystems)', 'info', 'api', 'blog-comments', 'route.js')
+  const replyRoute = read('src', 'app', '(subsystems)', 'info', 'api', 'forum-replies', 'route.js')
+
+  assert.match(migration, /CREATE OR REPLACE FUNCTION public\.match_configured_profanity/)
+  assert.match(migration, /CREATE TRIGGER tr_zz_hold_content_with_profanity BEFORE INSERT OR UPDATE/)
+  assert.match(migration, /NEW\.status := 'flagged'/)
+  assert.match(migration, /NEW\.status := 'archived'/)
+  assert.match(migration, /NEW\.status := 'hidden'/)
+  assert.match(migration, /NEW\.status := 'rejected'/)
+  assert.match(migration, /Your content was hidden for review/)
+  assert.match(migration, /Profanity filter match needs review/)
+  assert.match(migration, /staff\.user_type IN \('admin', 'administrator', 'moderator'\)/)
+  assert.match(migration, /notification_time,\s*notification_time,\s*author_link/)
+  assert.match(migration, /notification_time,\s*notification_time,\s*moderation_link/)
+  assert.match(moderationPage, /Matching comments and posts are hidden from public view/)
+  assert.match(postRoute, /const profanityHeld = submission\.status === 'flagged'/)
+  assert.match(postRoute, /processSocialPostModeration\(adminSupabase/)
+  assert.match(socialModerationService, /complete_social_post_moderation/)
+  assert.match(blogRoute, /Your story remains unpublished for review: \$\{moderation\.moderation_reason\}/)
+  assert.match(blogCommentRoute, /if \(data\.status === 'rejected'\)/)
+  assert.match(replyRoute, /const profanityHeld = \['hidden', 'rejected'\]\.includes\(reply\.status\)/)
+})
+
 test('moderator dashboard summarizes actionable queues and links to their tabs', () => {
   const moderationApi = read('src', 'app', '(subsystems)', 'info', 'api', 'admin', 'moderation', 'route.js')
   const dashboard = read('src', 'app', '(subsystems)', 'info', 'admin', '(moderator)', 'moderator-dashboard', 'page.js')
@@ -201,12 +244,13 @@ test('moderator dashboard summarizes actionable queues and links to their tabs',
   assert.match(dashboard, /Needs attention/)
   assert.match(dashboard, /pendingReports/)
   assert.match(dashboard, /pendingAppeals/)
-  assert.match(moderationPage, /new URLSearchParams\(window\.location\.search\)\.get\('tab'\)/)
+  assert.match(moderationPage, /const tab = searchParams\.get\('tab'\)/)
+  assert.match(moderationPage, /REPORTS_SUBTABS\.includes\(requestedReportsSubtab\)/)
 })
 
 test('users can report accounts, posts, forum discussions, reviews, comments, and reposts', () => {
-  const reportApi = read('src', 'app', '(subsystems)', 'info', 'api', 'reports', 'route.js')
   const moderationApi = read('src', 'app', '(subsystems)', 'info', 'api', 'admin', 'moderation', 'route.js')
+  const evidenceSources = read('src', 'lib', 'reportedContentEvidence.mjs')
   const socialActions = read('src', 'app', '(subsystems)', 'info', 'components', 'user', 'SocialActionBar.js')
   const profilePage = read('src', 'app', '(subsystems)', 'info', 'user', 'profile', '[id]', 'page.js')
   const forumPage = read('src', 'app', '(subsystems)', 'info', 'user', 'forums', '[id]', 'page.js')
@@ -214,8 +258,8 @@ test('users can report accounts, posts, forum discussions, reviews, comments, an
   const ratingsReviews = read('src', 'app', '(subsystems)', 'info', 'components', 'user', 'RatingsReviews.js')
   const userDashboard = read('src', 'app', '(subsystems)', 'info', 'user', 'dashboard', 'page.js')
 
-  assert.match(reportApi, /attraction_ratings: 'user_id'/)
-  assert.match(reportApi, /info_users: 'id'/)
+  assert.match(evidenceSources, /attraction_ratings:\s*\{\s*authorColumn:\s*'user_id'/)
+  assert.match(evidenceSources, /info_users:\s*\{\s*authorColumn:\s*'id'/)
   assert.match(moderationApi, /attraction_ratings: \{ select:/)
   assert.match(moderationApi, /info_users: \{ select:/)
   assert.match(socialActions, /forum_thread: 'forum_threads'/)
@@ -240,7 +284,7 @@ test('moderator account reports require investigation data or audited, reasoned 
   assert.match(moderationApi, /Confirm the permanent account ban and do not provide a duration/)
   assert.match(moderationApi, /if \(!userId \|\| userId === actorId \|\| !reason/)
   assert.match(reviewApi, /client\.rpc\('review_account_investigation'/)
-  assert.match(moderationPage, /Review Account/)
+  assert.match(moderationPage, /View Account(?: Review)?/)
   assert.match(moderationPage, /name="ban-type" checked=\{restrictDialog\.banType === 'suspension'/)
   assert.match(moderationPage, /name="ban-type" checked=\{restrictDialog\.banType === 'permanent'/)
   assert.match(moderationPage, /getTotalSuspensionDays/)
@@ -301,7 +345,7 @@ test('administrator escalation notifications deep-link to the pending review', (
   assert.match(moderationPage, /openAccountReview\(report\)/)
 })
 
-test('suspended sign-ins are limited to browsing, comments, reactions, and appeals', () => {
+test('suspended sign-ins are limited to browsing and appeals', () => {
   const loginApi = read('src', 'app', '(subsystems)', 'info', 'api', 'login', 'route.js')
   const loginPage = read('src', 'app', '(subsystems)', 'info', '(auth)', 'login', 'page.js')
   const sessionAuth = read('src', 'lib', 'serverAuth.js')
@@ -314,8 +358,8 @@ test('suspended sign-ins are limited to browsing, comments, reactions, and appea
   assert.match(loginPage, /else if \(data\.suspended\)\s*\{\s*router\.push\('\/info\/user\/dashboard'\)/)
   assert.match(sessionAuth, /suspended_limited_access:\s*true/)
   assert.match(statusNotice, /Your account has been temporarily suspended/)
-  assert.match(accessPolicy, /'\/info\/api\/comments', new Set\(\['POST', 'DELETE'\]\)/)
-  assert.match(accessPolicy, /'\/info\/api\/reactions', new Set\(\['POST', 'DELETE'\]\)/)
+  assert.doesNotMatch(accessPolicy, /'\/info\/api\/comments'/)
+  assert.doesNotMatch(accessPolicy, /'\/info\/api\/reactions'/)
   assert.doesNotMatch(accessPolicy, /'\/info\/api\/user\/blogs',/)
   assert.match(proxy, /isSuspendedAccountApiAllowed\(pathname, method, publicRoutes\.isPublicPathname\)/)
   assert.match(proxy, /isSuspendedAccountPageAllowed\(pathname, method\)/)
@@ -513,6 +557,7 @@ test('community posts remain moderated while comments and replies publish immedi
   assert.match(migration, /TG_TABLE_NAME IN \('info_user_posts', 'forum_threads'\)[\s\S]*?NEW\.status = 'draft'[\s\S]*?RETURN NEW/)
   assert.match(migration, /BEFORE INSERT OR UPDATE ON public\.%I/)
   assert.match(read('src', 'app', '(subsystems)', 'info', 'api', 'posts', 'route.js'), /status: isModerator \? 'published' : 'pending'/)
+  assert.match(read('src', 'lib', 'socialPostModerationService.mjs'), /trustedAccount: trustResult\.data\?\.is_verified === true/)
   assert.match(commentRoute, /status: 'active'/)
   assert.match(blogCommentRoute, /status: 'approved'/)
   assert.match(replyRoute, /status: 'active'/)
@@ -564,6 +609,15 @@ test('moderated community submissions notify moderators but comments do not ente
   assert.doesNotMatch(commentRoute, /notifyModerators|awaiting approval/)
   assert.doesNotMatch(blogCommentRoute, /notifyModerators|awaiting approval/)
   assert.match(blogRoute, /notifyModerators\(adminSupabase/)
+})
+
+test('pending blog submissions remain visible in the admin approval queue', () => {
+  const blogRoute = read('src', 'app', '(subsystems)', 'info', 'api', 'user', 'blogs', 'route.js')
+  const adminBlogRoute = read('src', 'app', '(subsystems)', 'info', 'api', 'admin', 'blogs', 'route.js')
+
+  assert.match(blogRoute, /status: 'draft',\s*approval_status: body\.status === 'published' \? 'pending'/)
+  assert.doesNotMatch(adminBlogRoute, /and\(status\.neq\.draft,approval_status\.neq\.draft/)
+  assert.match(adminBlogRoute, /approval_status\.neq\.draft/)
 })
 
 test('maintenance enforcement is represented in the applied migration and request proxy', () => {

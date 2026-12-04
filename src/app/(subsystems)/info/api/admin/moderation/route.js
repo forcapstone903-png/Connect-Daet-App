@@ -12,7 +12,7 @@ import {
 import { decodeReviewText } from '@/lib/reviewText'
 import { notifyUserRecipients } from '@/lib/userNotificationDelivery.mjs'
 import { notifyAdministrators } from '@/lib/adminNotifications'
-import { getPostImages } from '@/lib/postMedia'
+import { getPostImages, getPostVideos } from '@/lib/postMedia'
 import {
   sendRestrictionLiftedEmail,
 } from '@/lib/moderatorReviewEmail'
@@ -62,18 +62,18 @@ function getOwnedReviewPhotoPath(url, userId) {
 }
 
 const REPORTED_CONTENT_TABLES = {
-  content_comments: { select: 'id, body, content_type, content_id', label: 'Comment' },
-  info_comments: { select: 'id, content, blog_id', label: 'Blog comment' },
-  forum_replies: { select: 'id, content, thread_id', label: 'Forum reply' },
-  forum_threads: { select: 'id, title, content, status', label: 'Forum topic' },
-  info_blogs: { select: 'id, title, excerpt, content, featured_image, images, category, tags, location, created_at, published_at, status, approval_status', label: 'Blog post' },
-  info_events: { select: 'id, title, description', label: 'Event' },
-  info_user_posts: { select: 'id, title, content, status', label: 'Community post' },
-  info_announcements: { select: 'id, title, content', label: 'Announcement' },
-  info_tourist_spots: { select: 'id, name, description', label: 'Tourist spot' },
+  content_comments: { select: 'id, user_id, body, content_type, content_id, created_at', label: 'Comment' },
+  info_comments: { select: 'id, user_id, content, blog_id, created_at', label: 'Blog comment' },
+  forum_replies: { select: 'id, user_id, content, image_url, video_url, gif_url, sticker_url, thread_id, created_at', label: 'Forum reply' },
+  forum_threads: { select: 'id, created_by, title, content, image_urls, status, created_at', label: 'Forum topic' },
+  info_blogs: { select: 'id, created_by, title, excerpt, content, featured_image, images, videos, category, tags, location, created_at, published_at, status, approval_status', label: 'Blog post' },
+  info_events: { select: 'id, created_by, title, description, featured_image, images, videos, created_at', label: 'Event' },
+  info_user_posts: { select: 'id, user_id, title, content, status, created_at', label: 'Community post' },
+  info_announcements: { select: 'id, created_by, title, content, image_url, video_url, created_at', label: 'Announcement' },
+  info_tourist_spots: { select: 'id, created_by, name, description, image_url, featured_image, gallery_images, images, videos, created_at', label: 'Tourist spot' },
   attraction_ratings: { select: 'id, user_id, attraction_type, attraction_id, rating, review_text, pros, cons, photo_url', label: 'Visitor review' },
-  reposts: { select: 'id, original_content_type, original_content_id, quote_text', label: 'Repost' },
-  info_users: { select: 'id, full_name, user_type', label: 'User account' },
+  reposts: { select: 'id, user_id, original_content_type, original_content_id, quote_text, created_at', label: 'Repost' },
+  info_users: { select: 'id, full_name, user_name, user_type, status, created_at', label: 'User account' },
 }
 
 const REPOST_ORIGINAL_TABLES = {
@@ -181,12 +181,40 @@ function mapReportedContent(tableName, item, originalContent = null) {
     content_comments: { body: item.body || '' },
     info_comments: { content: item.content || '' },
   }[tableName] || null
+  const mediaSource = tableName === 'reposts' && originalContent ? originalContent : item
+  const images = getPostImages(mediaSource)
+  const seenImageUrls = new Set(images.map((image) => image.url))
+  const extraImages = [
+    ...(Array.isArray(mediaSource.image_urls) ? mediaSource.image_urls : []),
+    ...(Array.isArray(mediaSource.gallery_images) ? mediaSource.gallery_images : []),
+    mediaSource.image_url,
+    mediaSource.gif_url,
+    mediaSource.sticker_url,
+  ]
+  for (const value of extraImages) {
+    const url = typeof value === 'string'
+      ? value.trim()
+      : String(value?.url || value?.image_url || value?.path || '').trim()
+    if (
+      typeof url === 'string'
+      && (/^https?:\/\//i.test(url) || url.startsWith('/') && !url.startsWith('//'))
+      && !seenImageUrls.has(url)
+    ) {
+      images.push({
+        url,
+        type: 'image',
+        alt: typeof value?.alt === 'string' ? value.alt : config.label,
+      })
+      seenImageUrls.add(url)
+    }
+  }
   return {
     label: config.label,
     title,
     excerpt: String(body || '').replace(/\s+/g, ' ').trim().slice(0, 500),
     summary: tableName === 'info_blogs' ? item.excerpt || '' : '',
-    images: tableName === 'info_blogs' ? getPostImages(item) : [],
+    images,
+    videos: getPostVideos(mediaSource),
     category: tableName === 'info_blogs' ? item.category || '' : '',
     tags: tableName === 'info_blogs' && Array.isArray(item.tags) ? item.tags : [],
     location: tableName === 'info_blogs' ? item.location || '' : '',
@@ -223,13 +251,13 @@ export async function GET(request) {
 
     const { data: report, error: reportError } = await client
       .from('info_moderation')
-      .select('id, report_type, reason, description, severity, reported_by, reported_user_id, reported_item_id, reported_item_table, status, assigned_to, moderation_notes, resolution, created_at, resolved_at')
+      .select('id, report_type, reason, description, severity, reported_by, reported_user_id, reported_item_id, reported_item_table, content_snapshot, snapshot_captured_at, status, assigned_to, moderation_notes, resolution, created_at, resolved_at')
       .eq('id', reviewReportId)
       .maybeSingle()
     if (reportError) throw reportError
     if (!report) return respond({ success: false, message: 'Report not found.' }, 404)
-    if (report.reported_item_table !== 'info_users' || report.reported_item_id !== report.reported_user_id) {
-      return respond({ success: false, message: 'This review interface is only available for account reports.' }, 400)
+    if (!report.reported_user_id) {
+      return respond({ success: false, message: 'This report is not linked to an account.' }, 400)
     }
 
     const userIds = [...new Set([report.reported_by, report.reported_user_id, report.assigned_to].filter(Boolean))]
@@ -243,7 +271,7 @@ export async function GET(request) {
     ] = await Promise.all([
       client.from('info_users').select('id, full_name, user_name, email, user_type, status, profile_image_url, created_at').in('id', userIds),
       client.from('info_moderation')
-        .select('id, report_type, reason, description, severity, reported_by, reported_user_id, reported_item_id, reported_item_table, status, resolution, moderation_notes, created_at, resolved_at')
+        .select('id, report_type, reason, description, severity, reported_by, reported_user_id, reported_item_id, reported_item_table, content_snapshot, snapshot_captured_at, status, resolution, moderation_notes, created_at, resolved_at')
         .eq('reported_user_id', report.reported_user_id)
         .order('created_at', { ascending: false })
         .limit(100),
@@ -320,7 +348,10 @@ export async function GET(request) {
         violations: violations.map((violation) => ({
           ...violation,
           reporter: users.get(violation.reported_by) || null,
-          evidence: evidenceByType.get(violation.reported_item_table)?.get(violation.reported_item_id) || null,
+          evidence: violation.content_snapshot?.content
+            || evidenceByType.get(violation.reported_item_table)?.get(violation.reported_item_id)
+            || null,
+          snapshotCapturedAt: violation.snapshot_captured_at || violation.content_snapshot?.capturedAt || null,
         })),
         postingHistory,
         warnings: warningsResult.error ? [] : warningsResult.data || [],
@@ -338,11 +369,13 @@ export async function GET(request) {
       pendingReports,
       flaggedPosts,
       appeals,
+      suspensionAppeals,
       bans,
       pendingPosts,
       pendingForumTopics,
       openInquiries,
       inProgressInquiries,
+      recentActivity,
     ] = await Promise.all([
       client.from('info_moderation').select('id', { count: 'exact', head: true }),
       client.from('info_moderation')
@@ -356,7 +389,10 @@ export async function GET(request) {
         .eq('status', 'flagged'),
       client.from('user_moderation_appeals')
         .select('id', { count: 'exact', head: true })
-        .eq('status', 'pending'),
+        .in('status', ['pending', 'under_review', 'more_information_required']),
+      client.from('suspension_reviews')
+        .select('id', { count: 'exact', head: true })
+        .in('status', ['pending', 'needs_information']),
       client.from('admin_user_bans')
         .select('user_id', { count: 'exact', head: true })
         .is('lifted_at', null)
@@ -373,6 +409,22 @@ export async function GET(request) {
       client.from('info_inquiries')
         .select('id', { count: 'exact', head: true })
         .eq('status', 'in_progress'),
+      client.from('info_audit_log')
+        .select('id, user_id, action, table_name, record_id, created_at')
+        .in('table_name', [
+          'info_moderation',
+          'admin_user_bans',
+          'user_warnings',
+          'suspension_reviews',
+          'user_moderation_appeals',
+          'info_user_posts',
+          'forum_threads',
+          'info_blogs',
+          'content_comments',
+          'info_comments',
+        ])
+        .order('created_at', { ascending: false })
+        .limit(8),
     ])
     const failedResult = [
       receivedReports,
@@ -380,16 +432,28 @@ export async function GET(request) {
       pendingReports,
       flaggedPosts,
       appeals,
+      suspensionAppeals,
       bans,
       pendingPosts,
       pendingForumTopics,
       openInquiries,
       inProgressInquiries,
+      recentActivity,
     ].find((result) => result.error)
     if (failedResult) {
       console.error('Moderation summary load failed:', failedResult.error)
       return respond({ success: false, message: 'Unable to load moderation summary.' }, 500)
     }
+
+    const actorIds = [...new Set((recentActivity.data || []).map((entry) => entry.user_id).filter(Boolean))]
+    const actorsResult = actorIds.length
+      ? await client.from('info_users').select('id, full_name, username').in('id', actorIds)
+      : { data: [], error: null }
+    if (actorsResult.error) {
+      console.error('Moderation activity actors load failed:', actorsResult.error)
+      return respond({ success: false, message: 'Unable to load recent moderation activity.' }, 500)
+    }
+    const actorsById = new Map((actorsResult.data || []).map((actor) => [actor.id, actor]))
 
     return respond({
       success: true,
@@ -399,13 +463,17 @@ export async function GET(request) {
         pendingReports: pendingReports.count || 0,
         openReports: pendingReports.count || 0,
         flaggedPosts: flaggedPosts.count || 0,
-        pendingAppeals: appeals.count || 0,
+        pendingAppeals: (appeals.count || 0) + (suspensionAppeals.count || 0),
         activeBans: bans.count || 0,
         pendingPosts: pendingPosts.count || 0,
         pendingForumTopics: pendingForumTopics.count || 0,
         openInquiries: openInquiries.count || 0,
         inProgressInquiries: inProgressInquiries.count || 0,
       },
+      recentActivity: (recentActivity.data || []).map((entry) => ({
+        ...entry,
+        actor: actorsById.get(entry.user_id) || null,
+      })),
     })
   }
 
@@ -417,8 +485,10 @@ export async function GET(request) {
       client.from('info_user_posts').select('id, title, status, created_at').eq('user_id', historyUserId).neq('status', 'draft').order('created_at', { ascending: false }).limit(50),
       client.from('forum_threads').select('id, title, status, created_at').eq('created_by', historyUserId).neq('status', 'draft').order('created_at', { ascending: false }).limit(50),
       client.from('forum_replies').select('id, content, status, created_at').eq('user_id', historyUserId).neq('status', 'draft').order('created_at', { ascending: false }).limit(50),
+      client.from('content_comments').select('id, body, status, created_at, content_type, content_id').eq('user_id', historyUserId).order('created_at', { ascending: false }).limit(50),
+      client.from('info_comments').select('id, content, status, created_at, blog_id').eq('user_id', historyUserId).order('created_at', { ascending: false }).limit(50),
     ])
-    const historyError = historyQueries.find((result) => result.error)
+    const historyError = historyQueries.find((result) => result.error && !MISSING_RELATION_CODES.has(result.error.code))
     if (historyError) {
       console.error('User moderation history load failed:', historyError.error)
       return respond({ success: false, message: 'Unable to load this user posting history.' }, 500)
@@ -451,8 +521,8 @@ export async function GET(request) {
       ...(historyQueries[1].data || []).map((item) => ({ ...item, type: 'Community post' })),
       ...(historyQueries[2].data || []).map((item) => ({ ...item, type: 'Forum topic' })),
       ...(historyQueries[3].data || []).map((item) => ({ ...item, title: item.content, type: 'Forum reply' })),
-      ...(historyQueries[4].data || []).map((item) => ({ ...item, title: item.body, type: 'Comment' })),
-      ...(historyQueries[5].data || []).map((item) => ({ ...item, title: item.content, type: 'Blog comment' })),
+      ...(historyQueries[4]?.data || []).map((item) => ({ ...item, title: item.body, type: 'Comment' })),
+      ...(historyQueries[5]?.data || []).map((item) => ({ ...item, title: item.content, type: 'Blog comment' })),
     ].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
       .slice(0, 100)
 
@@ -475,7 +545,7 @@ export async function GET(request) {
     { data: moderationSettings, error: settingsError },
   ] = await Promise.all([
     client.from('info_moderation')
-      .select('id, report_type, reason, description, severity, reported_by, reported_user_id, reported_item_id, reported_item_table, status, moderation_notes, created_at')
+      .select('id, report_type, reason, description, severity, reported_by, reported_user_id, reported_item_id, reported_item_table, content_snapshot, snapshot_captured_at, status, moderation_notes, created_at')
       .in('status', ['pending', 'reviewing'])
       .order('created_at', { ascending: false })
       .limit(100),
@@ -550,7 +620,7 @@ export async function GET(request) {
     ...pendingUserIds,
   ].filter(Boolean))]
   const { data: users, error: usersError } = userIds.length
-    ? await client.from('info_users').select('id, full_name, email, status').in('id', userIds)
+    ? await client.from('info_users').select('id, full_name, email, status, created_at').in('id', userIds)
     : { data: [], error: null }
   if (usersError) return respond({ success: false, message: 'Unable to load moderation user details.' }, 500)
   const people = new Map((users || []).map((user) => [user.id, user]))
@@ -585,7 +655,7 @@ export async function GET(request) {
         .select(REPORTED_CONTENT_TABLES[tableName].select)
         .in('id', [...ids])
       if (error) throw error
-      return [tableName, new Map((data || []).filter((item) => !isDraftContent(tableName, item)).map((item) => [item.id, item]))]
+      return [tableName, new Map((data || []).map((item) => [item.id, item]))]
     }))
   } catch (error) {
     console.error('Reported content preview load failed:', error)
@@ -627,15 +697,41 @@ export async function GET(request) {
   return respond({
     success: true,
     reports: (reports || []).map((report) => {
-      const item = contentByTable.get(report.reported_item_table)?.get(report.reported_item_id)
-      const originalContent = report.reported_item_table === 'reposts' && item
-        ? originalContentByType.get(item.original_content_type)?.get(item.original_content_id)
+      const currentItem = contentByTable.get(report.reported_item_table)?.get(report.reported_item_id) || null
+      const snapshot = report.content_snapshot?.version === 1 ? report.content_snapshot : null
+      const item = snapshot?.content || currentItem
+      const originalContent = snapshot?.sourceTable === 'reposts' && snapshot.context
+        ? snapshot.context.content
+        : report.reported_item_table === 'reposts' && currentItem
+          ? originalContentByType.get(currentItem.original_content_type)?.get(currentItem.original_content_id)
+        : null
+      const currentOriginalContent = report.reported_item_table === 'reposts' && currentItem
+        ? originalContentByType.get(currentItem.original_content_type)?.get(currentItem.original_content_id)
+        : null
+      const snapshotContent = item ? mapReportedContent(report.reported_item_table, item, originalContent) : null
+      const currentContent = currentItem
+        ? mapReportedContent(report.reported_item_table, currentItem, currentOriginalContent)
+        : null
+      const reportedContent = snapshotContent
+        ? {
+            ...snapshotContent,
+            editable: currentContent?.editable || null,
+            canHide: currentContent?.canHide || false,
+            canDelete: currentContent?.canDelete || false,
+            href: currentContent?.href || snapshotContent.href,
+            sourceAvailable: Boolean(currentItem),
+            isPreservedSnapshot: Boolean(snapshot),
+            snapshotCapturedAt: report.snapshot_captured_at || snapshot?.capturedAt || null,
+            sourceCreatedAt: snapshot?.contentCreatedAt || item?.created_at || null,
+            sourceAuthorId: snapshot?.authorId || null,
+            context: snapshot?.context || null,
+          }
         : null
       return {
         ...report,
         reporter: people.get(report.reported_by) || null,
         reportedUser: people.get(report.reported_user_id) || null,
-        reportedContent: mapReportedContent(report.reported_item_table, item, originalContent),
+        reportedContent,
       }
     }),
     pendingSubmissions: pendingSubmissions.map((item) => ({
@@ -1363,6 +1459,12 @@ export async function PATCH(request) {
       const actorRole = normalizeStaffRole(authorization.session.role)
       if (!userId || userId === actorId || !reason || reason.length > 1000) {
         return respond({ success: false, message: 'Select another user and provide a valid ban reason.' }, 400)
+      }
+      if (actorRole === 'moderator' && banType !== 'posting') {
+        return respond({
+          success: false,
+          message: 'Moderators must submit an account investigation for Tourism Officer review before an account suspension or permanent ban.',
+        }, 403)
       }
       if (reportId && !isValidUuid(reportId)) {
         return respond({ success: false, message: 'A valid related report is required.' }, 400)

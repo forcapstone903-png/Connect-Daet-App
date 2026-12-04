@@ -1,4 +1,5 @@
-import { canAccessAdminPage, getStaffHomePath } from './staffRoles.mjs'
+import { canAccessAdminPage, getStaffHomePath, isStaffRole } from './staffRoles.mjs'
+import { normalizeRoutePath } from './routeMatching.mjs'
 
 const HOME_PATHS = new Set([
   '/info/admin',
@@ -34,6 +35,7 @@ const PAGE_LABELS = {
   feedback: 'Feedback',
   'file-management': 'Media Library',
   forum: 'Forum',
+  forums: 'Forums',
   general: 'General Settings',
   'login-security': 'Failed Sign-ins',
   maintenance: 'Maintenance',
@@ -57,6 +59,23 @@ const PAGE_LABELS = {
 
 const ROUTE_HIERARCHIES = [
   {
+    match: (path) => path === '/info/user/events',
+    current: 'Events',
+  },
+  {
+    match: (path) => path === '/info/user/forums',
+    current: 'Forums',
+  },
+  {
+    match: (path) => path === '/info/user/tourist-spots',
+    current: 'Places',
+  },
+  {
+    match: (path) => /^\/info\/user\/tourist-spots\/[^/]+$/.test(path),
+    parents: [{ label: 'Places', href: '/info/user/tourist-spots' }],
+    current: 'Destination Details',
+  },
+  {
     match: (path) => /^\/info\/user\/posts\/[^/]+$/.test(path),
     parents: [
       { label: 'Community', href: '/info/user/dashboard#community' },
@@ -76,7 +95,6 @@ const ROUTE_HIERARCHIES = [
   },
   {
     match: (path) => /^\/info\/user\/blogs\/[^/]+$/.test(path),
-    parents: [{ label: 'My Stories', href: '/info/user/blog-submissions' }],
     current: 'Story Details',
   },
   {
@@ -116,12 +134,12 @@ const ROUTE_HIERARCHIES = [
   },
   {
     match: (path) => /^\/info\/user\/events\/[^/]+$/.test(path),
-    parents: [{ label: 'Events Calendar', href: '/info/user/events/calendar' }],
+    parents: [{ label: 'Events', href: '/info/user/events' }],
     current: 'Event Details',
   },
   {
     match: (path) => /^\/info\/user\/forums\/[^/]+$/.test(path),
-    parents: [{ label: 'Forum', href: '/info/visitor/forum' }],
+    parents: [{ label: 'Forums', href: '/info/user/forums' }],
     current: 'Discussion Details',
   },
   {
@@ -152,6 +170,11 @@ const ROUTE_HIERARCHIES = [
 ]
 
 const ADMIN_PARENT_RULES = [
+  {
+    match: (path) => path === '/info/admin/notifications/send',
+    parents: [{ label: 'Notifications', href: '/info/admin/notifications' }],
+    current: 'Send Announcement',
+  },
   {
     match: (path) => /^\/info\/admin\/settings\/[^/]+$/.test(path),
     parents: [{ label: 'Settings', href: '/info/admin/settings' }],
@@ -193,11 +216,6 @@ const ADMIN_PARENT_RULES = [
     current: 'Post Notifications',
   },
   {
-    match: (path) => path === '/info/admin/notifications/send',
-    parents: [{ label: 'Notifications', href: '/info/admin/notifications' }],
-    current: 'Send Announcement',
-  },
-  {
     match: (path) => /^\/info\/admin\/community\/[^/]+$/.test(path),
     parents: [{ label: 'Community', href: '/info/admin/community' }],
   },
@@ -227,11 +245,6 @@ const ADMIN_PARENT_RULES = [
   },
 ]
 
-function cleanPathname(pathname) {
-  const path = String(pathname || '').split(/[?#]/, 1)[0].replace(/\/+$/, '')
-  return path || '/'
-}
-
 function decodeSegment(segment) {
   try {
     return decodeURIComponent(segment)
@@ -254,7 +267,7 @@ export function getNavigationBreadcrumbs(pathname, {
   role,
   permissionOverrides,
 } = {}) {
-  const path = cleanPathname(pathname)
+  const path = normalizeRoutePath(pathname)
   if (HOME_PATHS.has(path)) return []
 
   const isAdminPath = path.startsWith('/info/admin/')
@@ -263,7 +276,13 @@ export function getNavigationBreadcrumbs(pathname, {
   if (!isAdminPath && !isUserPath && !isVisitorPath) return []
 
   const resolvedHomeHref = homeHref || (isAdminPath
-    ? getStaffHomePath(role || 'admin')
+    ? role && isStaffRole(role) && !canAccessAdminPage(
+      role,
+      getStaffHomePath(role),
+      permissionOverrides,
+    )
+      ? '/info/admin/dashboard'
+      : getStaffHomePath(role || 'admin')
     : isVisitorPath
       ? '/info/visitor'
       : '/info/user/dashboard')
@@ -273,7 +292,7 @@ export function getNavigationBreadcrumbs(pathname, {
   const parents = (hierarchy?.parents || []).filter((parent) => {
     if (parent.href === resolvedHomeHref) return false
     const href = typeof parent.href === 'function' ? parent.href(path) : parent.href
-    if (isAdminPath && role && !canAccessAdminPage(role, cleanPathname(href), permissionOverrides)) {
+    if (isAdminPath && role && !canAccessAdminPage(role, normalizeRoutePath(href), permissionOverrides)) {
       return false
     }
     return true

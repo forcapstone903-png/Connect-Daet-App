@@ -120,14 +120,55 @@ function getFreshnessScore(item, now) {
 }
 
 function getPopularityScore(item) {
-  const reactions = safeNumber(item?.likes, 0) + safeNumber(item?.reaction_count, 0)
+  const reactions = Math.max(safeNumber(item?.likes, 0), safeNumber(item?.reaction_count, 0))
   const comments = safeNumber(item?.comments_count, 0) + safeNumber(item?.reply_count, 0)
+  const shares = Math.max(safeNumber(item?.share_count, 0), safeNumber(item?.shares_count, 0), safeNumber(item?.repost_count, 0))
+  const saves = Math.max(safeNumber(item?.save_count, 0), safeNumber(item?.saves_count, 0), safeNumber(item?.saved_count, 0))
   const views = safeNumber(item?.views, 0)
   const attendees = safeNumber(item?.current_attendees, 0)
   const visits = safeNumber(item?.visit_count, 0)
   const reviews = safeNumber(item?.review_count, 0)
   const rating = clamp(safeNumber(item?.rating, 0) / 5, 0, 1)
-  return clamp((reactions * 0.2 + comments * 0.3 + views * 0.05 + attendees * 0.08 + visits * 0.02 + reviews * 0.1) / 25 + rating * 0.15, 0, 1)
+  return clamp((reactions * 0.2 + comments * 0.3 + shares * 0.18 + saves * 0.18 + views * 0.05 + attendees * 0.08 + visits * 0.02 + reviews * 0.1) / 25 + rating * 0.15, 0, 1)
+}
+
+function getFeedItemTimestamp(item) {
+  const timestamp = new Date(item?.published_at || item?.last_activity_at || item?.created_at || item?.start_date || 0).getTime()
+  return Number.isFinite(timestamp) ? timestamp : 0
+}
+
+function getDiscussionCount(item) {
+  return safeNumber(item?.comments_count, 0) + safeNumber(item?.reply_count, 0)
+}
+
+function sortFeedItems(items = [], sortBy = 'recommended') {
+  if (!Array.isArray(items)) return []
+  if (sortBy === 'recommended') return [...items]
+
+  const indexedItems = items.map((item, index) => ({ item, index }))
+  const sortedItems = indexedItems.sort((left, right) => {
+    const popularityDifference = getPopularityScore(right.item) - getPopularityScore(left.item)
+    const recencyDifference = getFeedItemTimestamp(right.item) - getFeedItemTimestamp(left.item)
+
+    if (sortBy === 'popular') {
+      return popularityDifference || recencyDifference || left.index - right.index
+    }
+
+    if (sortBy === 'discussed') {
+      return getDiscussionCount(right.item) - getDiscussionCount(left.item)
+        || popularityDifference
+        || recencyDifference
+        || left.index - right.index
+    }
+
+    if (sortBy === 'newest') {
+      return recencyDifference || popularityDifference || left.index - right.index
+    }
+
+    return left.index - right.index
+  })
+
+  return sortedItems.map(({ item }) => item)
 }
 
 function computeDiversificationPenalty(item, previousItems = []) {
@@ -309,16 +350,42 @@ function buildRecommendationProfile({ activities = [], reactions = [], favorites
   getInterestRecommendationTerms(preferredCategories).forEach((category) => addNumeric(nextProfile.categories, category, 0.28))
   follows.forEach((userId) => addNumeric(nextProfile.authors, userId, 0.22))
 
+  const reactionKeys = new Set(reactions.map((reaction) => (
+    `${normalizeFeedContentType(reaction?.content_type)}:${reaction?.content_id || ''}`
+  )))
+  const favoriteKeys = new Set(favorites.map((favorite) => (
+    `${normalizeFeedContentType(favorite?.item_type)}:${favorite?.item_id || ''}`
+  )))
+  const seenActivities = new Set()
+
   activities.forEach((activity) => {
     const entityType = normalizeFeedContentType(activity?.entity_type || '')
     const meta = activity?.metadata || {}
     const category = meta?.category || meta?.topic || meta?.destination || activity?.entity_type || ''
+    const activityType = normalizeKey(activity?.activity_type)
+    const activityKey = `${activityType}:${entityType}:${activity?.entity_id || ''}`
+    if (activity?.entity_id && seenActivities.has(activityKey)) return
+    if (activity?.entity_id) seenActivities.add(activityKey)
+
+    const targetKey = `${entityType}:${activity?.entity_id || ''}`
+    if ((activityType === 'react_content' && reactionKeys.has(targetKey))
+      || (activityType === 'save_content' && favoriteKeys.has(targetKey))) return
+
     const isImpression = activity?.activity_type === 'content_impression'
-    const signalWeight = isImpression ? 0.01 : 0.12
-    addNumeric(nextProfile.contentTypes, normalizeFeedContentType(meta?.contentType || entityType), isImpression ? 0.01 : 0.06)
-    addNumeric(nextProfile.categories, category, signalWeight)
-    addNumeric(nextProfile.interactions, entityType, isImpression ? 0.005 : 0.08)
-    if (meta?.authorId) addNumeric(nextProfile.authors, meta.authorId, isImpression ? 0.015 : 0.14)
+    const eventMultiplier = {
+      comment: 1.5,
+      react_content: 1.1,
+      save_content: 1.6,
+      share_content: 1.2,
+    }[activityType] || 1
+    const signalWeight = isImpression ? 0.01 : 0.12 * eventMultiplier
+    const isEngagementContext = activityType === 'engaged_content'
+    if (!isEngagementContext) {
+      addNumeric(nextProfile.contentTypes, normalizeFeedContentType(meta?.contentType || entityType), isImpression ? 0.01 : 0.06 * eventMultiplier)
+      addNumeric(nextProfile.interactions, entityType, isImpression ? 0.005 : 0.08 * eventMultiplier)
+    }
+    if (category) addNumeric(nextProfile.categories, category, isEngagementContext ? 0.08 : signalWeight)
+    if (meta?.authorId) addNumeric(nextProfile.authors, meta.authorId, isEngagementContext ? 0.14 : isImpression ? 0.015 : 0.14 * eventMultiplier)
     if (meta?.category || meta?.topic || meta?.destination) {
       addNumeric(nextProfile.topics, meta.category || meta.topic || meta.destination, isImpression ? 0.01 : 0.08)
     }
@@ -421,6 +488,7 @@ module.exports = {
   createColdStartProfile,
   buildRecommendationProfile,
   rankFeedItems,
+  sortFeedItems,
   scoreItem,
   getFreshnessScore,
   getPopularityScore,

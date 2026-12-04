@@ -105,8 +105,9 @@ export async function DELETE(request) {
     if (!blog) return NextResponse.json({ success: false, message: 'Blog not found.' }, { status: 404 })
 
     const isAdmin = normalizeStaffRole(session.role) === 'admin'
-    if (!isAdmin && blog.created_by !== session.user_id) {
-      return NextResponse.json({ success: false, message: 'Only the blog owner or an admin can delete this comment.' }, { status: 403 })
+    const isCommentAuthor = comment.user_id === session.user_id
+    if (!isAdmin && !isCommentAuthor && blog.created_by !== session.user_id) {
+      return NextResponse.json({ success: false, message: 'You can only delete your own comments.' }, { status: 403 })
     }
 
     const { data: deleted, error: deleteError } = await adminSupabase
@@ -368,6 +369,14 @@ export async function POST(request) {
       .single()
 
     if (error) throw error
+    if (data.status === 'rejected') {
+      return NextResponse.json({
+        success: true,
+        comment: data,
+        pendingApproval: true,
+        message: 'Your comment was automatically hidden and sent to moderators for review because it matched a configured profanity filter.',
+      })
+    }
 
     const { data: actor } = await adminSupabase
       .from('info_users')

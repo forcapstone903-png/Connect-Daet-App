@@ -9,6 +9,7 @@ import { supabase } from '@/lib/supabase'
 import { getAuthCookieFromDocument } from '@/lib/authCookies'
 import { useRealtimeRefresh } from '@/lib/useRealtimeRefresh'
 import RealtimeStatus from '@/app/(subsystems)/info/components/user/RealtimeStatus'
+import { getEffectiveAnnouncementStatus } from '@/lib/announcementLifecycle.mjs'
 
 export default function UserAnnouncementsPage() {
   const router = useRouter()
@@ -16,6 +17,7 @@ export default function UserAnnouncementsPage() {
   const [authChecking, setAuthChecking] = useState(true)
   const [loading, setLoading] = useState(true)
   const [announcements, setAnnouncements] = useState([])
+  const [currentTime, setCurrentTime] = useState(() => Date.now())
   const [sentiment, setSentiment] = useState(null)
   const [sentimentQuestion, setSentimentQuestion] = useState(null)
   const loadAnnouncements = useCallback(async () => {
@@ -23,7 +25,7 @@ export default function UserAnnouncementsPage() {
       .from('info_announcements')
       .select('*')
       .eq('status', 'published')
-      .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
+      .gt('expires_at', new Date().toISOString())
       .order('published_at', { ascending: false })
 
     if (error) throw error
@@ -40,6 +42,22 @@ export default function UserAnnouncementsPage() {
   useEffect(() => {
     setRefreshCallback(loadAnnouncements)
   }, [loadAnnouncements, setRefreshCallback])
+
+  useEffect(() => {
+    const nextExpiry = announcements.reduce((nearest, announcement) => {
+      const expiresAt = Date.parse(announcement.expires_at || '')
+      return Number.isFinite(expiresAt) && expiresAt > currentTime
+        ? Math.min(nearest, expiresAt)
+        : nearest
+    }, Number.POSITIVE_INFINITY)
+    if (!Number.isFinite(nextExpiry)) return undefined
+
+    const timer = window.setTimeout(
+      () => setCurrentTime(Date.now()),
+      Math.max(nextExpiry - Date.now() + 1, 0)
+    )
+    return () => window.clearTimeout(timer)
+  }, [announcements, currentTime])
 
   useEffect(() => {
     const checkAuth = async () => {
@@ -104,6 +122,9 @@ export default function UserAnnouncementsPage() {
     { key: 'neutral', label: 'It was okay', color: 'bg-sky-500' },
     { key: 'concern', label: 'Needs improvement', color: 'bg-amber-500' },
   ]
+  const visibleAnnouncements = announcements.filter(
+    (announcement) => getEffectiveAnnouncementStatus(announcement, currentTime) === 'published'
+  )
 
   if (authChecking) {
     return (
@@ -176,7 +197,7 @@ export default function UserAnnouncementsPage() {
               </div>
             ))}
           </div>
-        ) : announcements.length === 0 ? (
+        ) : visibleAnnouncements.length === 0 ? (
           <div className="rounded-[20px] border border-dashed border-slate-200 bg-slate-50 p-10 text-center">
             <Bell className="mx-auto mb-3 h-8 w-8 text-slate-400" />
             <p className="text-sm text-slate-500">No announcements at this time</p>
@@ -184,7 +205,7 @@ export default function UserAnnouncementsPage() {
           </div>
         ) : (
           <div className="grid gap-4 md:grid-cols-2">
-            {announcements.map((announcement) => {
+            {visibleAnnouncements.map((announcement) => {
               const styles = getAnnouncementStyles(announcement)
               const TypeIcon = styles.icon
               return (

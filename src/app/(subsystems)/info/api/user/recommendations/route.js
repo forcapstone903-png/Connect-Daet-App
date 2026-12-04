@@ -4,6 +4,11 @@ import { getServerSession } from '@/lib/serverAuth'
 import feedRecommendationEngine from '@/lib/feedRecommendationEngine'
 import { getInterestRelevanceScore } from '@/lib/userInterests'
 import {
+  PEOPLE_RECOMMENDATION_LIMIT,
+  rankPeopleByFollowers,
+  selectPeopleForRefresh,
+} from '@/lib/personalizedRecommendationScoring.mjs'
+import {
   normalizedOverlap,
   normalizePopularity,
   normalizeRecency,
@@ -60,6 +65,16 @@ export async function GET(request) {
 
   const params = new URL(request.url).searchParams
   const limit = Math.min(20, Math.max(1, Number.parseInt(params.get('limit') || '10', 10) || 10))
+  const hasPeopleOffset = params.has('peopleOffset')
+  const parsedPeopleOffset = Number.parseInt(params.get('peopleOffset') || '0', 10)
+  if (hasPeopleOffset && (!Number.isInteger(parsedPeopleOffset) || parsedPeopleOffset < 0 || parsedPeopleOffset > 1000)) {
+    return respond({ success: false, message: 'A valid people recommendation offset is required.' }, 400)
+  }
+  const peopleOffset = hasPeopleOffset ? parsedPeopleOffset : 0
+  const excludedPeople = (params.get('excludePeople') || '').split(',').filter(Boolean)
+  if (excludedPeople.length > 100 || excludedPeople.some((id) => !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id))) {
+    return respond({ success: false, message: 'A valid list of people to exclude is required.' }, 400)
+  }
   const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
   const now = Date.now()
   const today = daetDateString(now)
@@ -103,7 +118,7 @@ export async function GET(request) {
     const viewerCity = normalizeLocation(viewer?.city) || 'daet'
 
     const [peopleResult, storiesResult, placesResult, eventsResult] = await Promise.all([
-      db.from('info_users').select('id,full_name,profile_image_url,bio,city,country,status,user_type,last_login,created_at').eq('status', 'active').neq('id', userId).order('last_login', { ascending: false, nullsFirst: false }).limit(200),
+      db.from('info_users').select('id,full_name,profile_image_url,bio,city,country,status,user_type,last_login,created_at').eq('status', 'active').neq('id', userId).order('last_login', { ascending: false, nullsFirst: false }).limit(1000),
       db.from('info_blogs').select('id,title,excerpt,category,tags,featured_image,published_at,created_at,views,likes,comments_count,created_by,status,approval_status').eq('status', 'published').eq('approval_status', 'approved').order('published_at', { ascending: false }).limit(200),
       db.from('info_tourist_spots').select('id,name,description,category,location,latitude,longitude,rating,review_count,visit_count,tags,featured_image,status,created_at').eq('status', 'active').order('rating', { ascending: false }).limit(200),
       db.from('info_events').select('id,title,description,category,location,venue,latitude,longitude,start_date,end_date,start_time,end_time,featured_image,current_attendees,status,approval_status,created_at').eq('status', 'published').eq('approval_status', 'approved').or(`start_date.gte.${today},and(start_date.lt.${today},end_date.gte.${today})`).order('start_date', { ascending: true }).limit(200),
@@ -151,7 +166,7 @@ export async function GET(request) {
     for (const row of peopleFollowerRows) popularityByPerson.set(row.following_id, (popularityByPerson.get(row.following_id) || 0) + 1)
     const maxPeopleFollowers = Math.max(1, ...popularityByPerson.values())
 
-    const recommendedPeople = people.map((person) => {
+    const rankedPeople = rankPeopleByFollowers(people.map((person) => {
       const mutual = normalizePopularity(mutualCounts.get(person.id) || 0, maxMutual)
       const interest = normalizedOverlap(preferredCategories, peopleInterestMap.get(person.id) || [])
       const activity = normalizeRecency(person.last_login, now, 14)
@@ -165,7 +180,10 @@ export async function GET(request) {
           ? `${mutualCounts.get(person.id)} shared connection${mutualCounts.get(person.id) === 1 ? '' : 's'}`
           : interest > 0 ? 'Shared interests' : 'Suggested for you',
       }
-    }).filter((person) => !dismissed.has(`person:${person.id}`)).sort((a, b) => b.recommendationScore - a.recommendationScore).slice(0, limit)
+    }).filter((person) => !dismissed.has(`person:${person.id}`)))
+    const recommendedPeople = hasPeopleOffset
+      ? rankedPeople.slice(peopleOffset, peopleOffset + limit)
+      : selectPeopleForRefresh(rankedPeople, excludedPeople, Math.min(limit, PEOPLE_RECOMMENDATION_LIMIT))
 
     const savedStoryIds = new Set((favorites || []).filter((item) => item.item_type === 'blog').map((item) => item.item_id))
     const viewedStoryIds = new Set((activities || []).filter((activity) => ['blog', 'article'].includes(activity.entity_type)).map((activity) => activity.entity_id).filter(Boolean))
@@ -267,6 +285,14 @@ export async function GET(request) {
       stories: recommendedStories,
       places: recommendedPlaces,
       events: recommendedEvents,
+      ...(hasPeopleOffset ? {
+        peoplePagination: {
+          offset: peopleOffset,
+          limit,
+          total: rankedPeople.length,
+          hasMore: peopleOffset + recommendedPeople.length < rankedPeople.length,
+        },
+      } : {}),
     }
     return respond({ success: true, ...payload })
   } catch (error) {

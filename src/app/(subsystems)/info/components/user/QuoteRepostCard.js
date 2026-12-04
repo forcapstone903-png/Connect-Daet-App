@@ -207,6 +207,7 @@ export default function QuoteRepostCard({ item, reposter, reposterName, reposter
                 repostContentType={repostTarget.contentType}
                 repostContentId={repostTarget.contentId}
                 userId={userId}
+                profileStyle={profileStyle}
                 heartOnly
                 compactFeed
                 originalPost={{ ...original, id: originalId, author: originalAuthor }}
@@ -382,7 +383,7 @@ export default function QuoteRepostCard({ item, reposter, reposterName, reposter
             </div>
           )}
 
-          {originalId && <div className="mt-3 px-3 pb-3"><SocialActionBar contentType={originalType} contentId={originalId} repostContentType={repostTarget.contentType} repostContentId={repostTarget.contentId} userId={userId} originalPost={{ ...original, id: originalId, author: originalAuthor }} commentCount={commentCount} onToggleComments={onToggleComments} isSaved={isSaved} onToggleSave={onToggleSave} showOverflowMenu={false} /></div>}
+          {originalId && <div className="mt-3 px-3 pb-3"><SocialActionBar contentType={originalType} contentId={originalId} repostContentType={repostTarget.contentType} repostContentId={repostTarget.contentId} userId={userId} originalPost={{ ...original, id: originalId, author: originalAuthor }} commentCount={commentCount} onToggleComments={onToggleComments} isSaved={isSaved} onToggleSave={onToggleSave} showOverflowMenu={false} profileStyle={profileStyle} /></div>}
         </div>
       </div>
     </>

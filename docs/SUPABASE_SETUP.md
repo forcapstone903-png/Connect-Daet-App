@@ -113,8 +113,8 @@ build does not validate SQL or database permissions.
 
 ## Related documentation
 
-- [Feature and file map](./docs/feature-file-map.md)
+- [Feature and file map](./feature-file-map.md)
 - [Supabase directory overview](./supabase/README.md)
-- [Role-based access control](./docs/rbac.md)
-- [Caching standards](./docs/caching.md)
+- [Role-based access control](./rbac.md)
+- [Caching standards](./caching.md)
 - [Push Edge Function guide](./supabase/functions/push/README.md)

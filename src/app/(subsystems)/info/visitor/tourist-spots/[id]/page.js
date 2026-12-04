@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
-import { useParams, useRouter } from 'next/navigation'
+import { useParams, usePathname, useRouter } from 'next/navigation'
 import { loginUrlFor } from '@/lib/loginPrompt'
 import VisitorBackButton from '@/app/(subsystems)/info/components/visitor/VisitorBackButton'
 import {
@@ -13,7 +13,6 @@ import {
   Copy,
   ExternalLink,
   Globe,
-  Heart,
   Mail,
   MapPin,
   MessageCircle,
@@ -71,7 +70,11 @@ function getInitials(name = '') {
 
 export default function TouristSpotDetailPage() {
   const params = useParams()
+  const pathname = usePathname()
   const router = useRouter()
+  const touristSpotsPath = pathname.startsWith('/info/user/')
+    ? '/info/user/tourist-spots'
+    : '/info/visitor/tourist-spots'
   const spotId = params?.id
   const menuRef = useRef(null)
   const refreshSpotRef = useRef(null)
@@ -80,8 +83,6 @@ export default function TouristSpotDetailPage() {
   const [relatedSpots, setRelatedSpots] = useState([])
   const [userId, setUserId] = useState('')
   const [isSaved, setIsSaved] = useState(false)
-  const [reaction, setReaction] = useState('')
-  const [likeCount, setLikeCount] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [actionError, setActionError] = useState('')
@@ -125,17 +126,6 @@ export default function TouristSpotDetailPage() {
     const authUserId = sessionData?.session?.user?.id || ''
     return appUserId && appUserId === authUserId && appUserId === userId ? appUserId : ''
   }
-
-  const loadEngagement = useCallback(async (id, currentUserId) => {
-    const reactions = await supabase.from('content_reactions')
-      .select('user_id, reaction_type')
-      .eq('content_type', 'tourist_spot')
-      .eq('content_id', id)
-    if (reactions.error) throw reactions.error
-    const rows = reactions.data || []
-    setLikeCount(rows.filter((item) => item.reaction_type !== 'dislike').length)
-    setReaction(rows.find((item) => item.user_id === currentUserId)?.reaction_type || '')
-  }, [])
 
   useEffect(() => {
     if (!spotId) return undefined
@@ -194,7 +184,7 @@ export default function TouristSpotDetailPage() {
           data.category
             ? supabase
               .from('info_tourist_spots')
-              .select('id, name, location, featured_image, images, gallery_images, rating')
+              .select('id, name, location, featured_image, images, gallery_images, rating, review_count')
               .eq('status', 'active')
               .eq('listing_type', data.listing_type || 'attraction')
               .eq('category', data.category)
@@ -231,7 +221,6 @@ export default function TouristSpotDetailPage() {
           if (favoriteResult.error) throw favoriteResult.error
           if (active) setIsSaved(Boolean(favoriteResult.data))
         }
-        await loadEngagement(spotId, currentUserId)
         return true
       } catch (loadError) {
         console.error('Tourist spot details failed to load:', loadError)
@@ -254,7 +243,7 @@ export default function TouristSpotDetailPage() {
       active = false
       refreshSpotRef.current = null
     }
-  }, [spotId, loadEngagement, setRefreshCallback])
+  }, [spotId, setRefreshCallback])
 
   useEffect(() => {
     if (!moreOpen) return undefined
@@ -264,18 +253,6 @@ export default function TouristSpotDetailPage() {
     document.addEventListener('mousedown', close)
     return () => document.removeEventListener('mousedown', close)
   }, [moreOpen])
-
-  useEffect(() => {
-    if (!spotId) return undefined
-    const refresh = () => { void loadEngagement(spotId, userId).catch((refreshError) => console.error('Tourist spot engagement refresh failed:', refreshError)) }
-    const channel = supabase.channel(`tourist-spot-engagement-${spotId}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'content_reactions', filter: `content_type=eq.tourist_spot,content_id=eq.${spotId}` }, (event) => {
-        const row = event.new || event.old
-        if (row?.content_id === spotId && row.content_type === 'tourist_spot') refresh()
-      })
-      .subscribe()
-    return () => { supabase.removeChannel(channel) }
-  }, [spotId, userId, loadEngagement])
 
   const images = useMemo(() => spot
     ? mediaItems(spot.featured_image, spot.gallery_images, spot.images)
@@ -310,7 +287,6 @@ export default function TouristSpotDetailPage() {
       if (!verifiedUserId) {
         setUserId('')
         setIsSaved(false)
-        setReaction('')
         return
       }
       const result = isSaved
@@ -330,40 +306,6 @@ export default function TouristSpotDetailPage() {
     } catch (saveError) {
       console.error('Tourist spot bookmark failed:', saveError)
       setActionError('Your bookmark could not be updated. Please try again.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const toggleReaction = async (target) => {
-    if (!userId) {
-      router.push(loginUrlFor('Sign in to react to places.'))
-      return
-    }
-    const next = reaction === target ? '' : target
-    setBusy(true)
-    setActionError('')
-    try {
-      const verifiedUserId = await verifyViewerSession()
-      if (!verifiedUserId) {
-        setUserId('')
-        setIsSaved(false)
-        setReaction('')
-        return
-      }
-      const response = await fetch('/info/api/reactions', {
-        method: next ? 'POST' : 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
-        body: JSON.stringify({ contentType: 'tourist_spot', contentId: spotId, reactionType: target }),
-      })
-      const result = await response.json()
-      if (!response.ok || !result.success) throw new Error(result.message || 'Your reaction could not be saved.')
-      setReaction(next)
-      setLikeCount((count) => count + (next === 'dislike' ? 0 : 1) - (reaction && reaction !== 'dislike' ? 1 : 0))
-    } catch (reactionError) {
-      console.error('Tourist spot reaction failed:', reactionError)
-      setActionError(reactionError.message || 'Your reaction could not be saved.')
     } finally {
       setBusy(false)
     }
@@ -469,7 +411,7 @@ export default function TouristSpotDetailPage() {
     )
   }
   if (error || !spot) {
-    return <main className="event-detail-page tourist-detail-page"><div className="tourist-detail-error"><p>{error || 'Destination not found.'}</p><VisitorBackButton fallbackHref="/info/visitor/tourist-spots" /></div></main>
+    return <main className="event-detail-page tourist-detail-page"><div className="tourist-detail-error"><p>{error || 'Destination not found.'}</p><VisitorBackButton fallbackHref={touristSpotsPath} /></div></main>
   }
 
   const heroImage = images[0]
@@ -484,7 +426,7 @@ export default function TouristSpotDetailPage() {
           <div className="w-full rounded-2xl border border-slate-200 bg-white p-3 shadow-sm sm:p-5">
           <div className="pb-3 pt-1">
             <div className="mb-3">
-              <VisitorBackButton className="tourist-home-back" fallbackHref="/info/visitor/tourist-spots" />
+              <VisitorBackButton className="tourist-home-back" fallbackHref={touristSpotsPath} />
             </div>
             <div className="flex flex-wrap gap-2">
               <span className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-emerald-700">{getListingTypeLabel(spot.listing_type)}</span>
@@ -507,10 +449,6 @@ export default function TouristSpotDetailPage() {
           {userId && (
             <nav className="mt-1 flex min-h-12 items-center justify-between gap-2 border-t border-slate-200 pt-3" aria-label="Destination interactions">
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                <button type="button" onClick={() => toggleReaction('like')} disabled={busy} aria-pressed={reaction === 'like'} aria-label={reaction === 'like' ? 'Unlike destination' : 'Like destination'} className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 transition hover:bg-blue-50 hover:text-blue-700">
-                  <Heart size={17} className={reaction === 'like' ? 'fill-rose-500 text-rose-500' : ''} /><span>{likeCount} Like</span>
-                </button>
-                <button type="button" onClick={scrollToComments} className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 transition hover:bg-blue-50 hover:text-blue-700"><MessageCircle size={17} /><span>{commentCount} Comments</span></button>
                 <button type="button" onClick={scrollToRatings} className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 transition hover:bg-blue-50 hover:text-blue-700"><Star size={15} /><span>Ratings &amp; reviews</span></button>
                 <button type="button" onClick={openShareComposer} className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-600 transition hover:bg-slate-100"><Share2 size={15} /><span>Share</span></button>
               </div>
@@ -633,9 +571,16 @@ export default function TouristSpotDetailPage() {
                 <div className="event-detail-related-list">
                   {relatedSpots.map((related) => {
                     const relatedImage = mediaItems(related.featured_image, related.gallery_images, related.images)[0]
-                    return <Link key={related.id} href={`/info/visitor/tourist-spots/${related.id}`} className="event-detail-related-item">
+                    return <Link key={related.id} href={`${touristSpotsPath}/${related.id}`} className="event-detail-related-item">
                       {relatedImage ? <img src={relatedImage} alt="" loading="lazy" /> : <span className="event-detail-related-placeholder"><MapPin size={18} /></span>}
-                      <span className="event-detail-related-copy"><strong>{related.name}</strong><span>{related.location || related.address || 'Location not provided'}</span><span className="tourist-related-rating">{optionalNumber(related.rating) === null ? 'No ratings yet' : <><Heart size={12} className="fill-rose-500 text-rose-500" /> {Number(related.rating).toFixed(1)}</>}</span></span>
+                      <span className="event-detail-related-copy">
+                        <strong>{related.name}</strong>
+                        <span>{related.location || related.address || 'Location not provided'}</span>
+                        <span className="tourist-related-rating">
+                          <span>{optionalNumber(related.rating) === null ? 'Not rated' : <><Star size={12} className="fill-amber-400 text-amber-500" /> {Number(related.rating).toFixed(1)}</>}</span>
+                          <span>{Number(related.review_count) || 0} {Number(related.review_count) === 1 ? 'review' : 'reviews'}</span>
+                        </span>
+                      </span>
                     </Link>
                   })}
                 </div>
@@ -655,10 +600,7 @@ export default function TouristSpotDetailPage() {
         </div>}
 
         <div className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 px-3 pt-2 shadow-[0_-8px_24px_rgba(15,23,42,0.08)] backdrop-blur md:hidden" style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom))' }}>
-          <div className="mx-auto grid max-w-lg grid-cols-[0.8fr_0.8fr_1.4fr] gap-2">
-            <button type="button" onClick={() => toggleReaction('like')} disabled={busy} aria-pressed={reaction === 'like'} className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full border border-slate-200 px-2 text-xs font-semibold text-slate-700 disabled:opacity-50">
-              <Heart size={16} className={reaction === 'like' ? 'fill-rose-500 text-rose-500' : ''} />{likeCount} Like
-            </button>
+          <div className={`mx-auto grid max-w-lg gap-2 ${mapDestination ? 'grid-cols-[0.8fr_1.4fr]' : 'grid-cols-1'}`}>
             <button type="button" onClick={openShareComposer} className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-full border border-slate-200 px-2 text-xs font-semibold text-slate-700">
               <Share2 size={16} />Share
             </button>

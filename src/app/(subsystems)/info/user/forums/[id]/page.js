@@ -34,6 +34,7 @@ import ShareRepost from '@/app/(subsystems)/info/components/user/ShareRepost'
 import MentionsAutoSuggest from '@/app/(subsystems)/info/components/user/MentionsAutoSuggest'
 import MediaUpload from '@/app/(subsystems)/info/components/MediaUpload'
 import { isImageAttachment, parsePostContent } from '@/lib/postContent'
+import { notifyToast } from '@/lib/toast.mjs'
 
 function formatDate(value) {
   if (!value) return 'New'
@@ -468,6 +469,9 @@ export default function ThreadDetailPage() {
         throw new Error(payload.message || 'Unable to post the reply.')
       }
 
+      if (payload.pendingApproval) {
+        notifyToast(payload.message || 'Your reply is awaiting moderator approval.', 'warning')
+      }
       resetReplyComposer()
       await reloadReplies()
     } catch (error) {
@@ -730,7 +734,7 @@ export default function ThreadDetailPage() {
           <p className="mt-3 text-sm font-semibold text-slate-700">Thread not found</p>
           <p className="mt-1 text-xs text-slate-500">This discussion may have been archived, locked, or removed by its author.</p>
           <div className="mt-5 flex flex-wrap justify-center gap-2">
-            <Link href="/info/user/dashboard" className="usr-section-primary">Back to feed</Link>
+            <Link href="/info/user/forums" className="usr-section-primary">Back to discussions</Link>
           </div>
         </div>
       </main>
@@ -748,7 +752,7 @@ export default function ThreadDetailPage() {
       <div className="usr-section-container forum-thread-view-container mx-auto w-full max-w-2xl px-3 pb-24 pt-3 sm:px-5 lg:px-6 lg:pb-10">
         <div className="forum-view-topbar">
           <Link
-            href="/info/user/dashboard"
+            href="/info/user/forums"
             className="forum-view-back"
           >
             <ChevronLeft className="h-4 w-4" />

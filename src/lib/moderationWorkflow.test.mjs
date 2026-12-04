@@ -6,6 +6,7 @@ import {
   prioritizeModerationQueue,
   scoreModerationSignals,
 } from './moderationWorkflow.mjs'
+import { evaluateModerationSubmission } from './blogModerationService.mjs'
 
 test('moderation scores are clamped and classified using the configured thresholds', () => {
   assert.equal(classifyModerationRisk(-1), 'low')
@@ -74,6 +75,103 @@ test('auto-publishing requires every configured trust and safety condition', () 
     history: { ...history, approvedPosts: 2 },
     policy,
   }).eligible, false)
+})
+
+test('trusted accounts bypass only account-age and approved-post thresholds', () => {
+  const risk = { score: 0, level: 'low', checksPassed: true }
+  const policy = {
+    enabled: true,
+    minAccountAgeDays: 30,
+    minApprovedPosts: 10,
+    maxRejectedPosts: 0,
+    maxViolations: 0,
+    maxRecentSubmissions: 2,
+  }
+  const history = {
+    accountAgeDays: 1,
+    approvedPosts: 0,
+    rejectedPosts: 0,
+    violations: 0,
+    recentSubmissions: 1,
+    validReports: 0,
+  }
+
+  assert.equal(getAutoPublishEligibility({ risk, history, policy, trustedAccount: true }).eligible, true)
+  for (const unsafeHistory of [
+    { ...history, rejectedPosts: 1 },
+    { ...history, violations: 1 },
+    { ...history, recentSubmissions: 3 },
+    { ...history, validReports: 1 },
+  ]) {
+    assert.equal(getAutoPublishEligibility({
+      risk,
+      history: unsafeHistory,
+      policy,
+      trustedAccount: true,
+    }).eligible, false)
+  }
+  assert.equal(getAutoPublishEligibility({
+    risk: { ...risk, checksPassed: false },
+    history,
+    policy,
+    trustedAccount: true,
+  }).eligible, false)
+})
+
+test('moderation assessment keeps the root auto-publish policy and fails closed on media checks', () => {
+  const settings = {
+    autoPublish: {
+      enabled: true,
+      minAccountAgeDays: 30,
+      minApprovedPosts: 10,
+      maxRejectedPosts: 0,
+      maxViolations: 0,
+      maxRecentSubmissions: 2,
+    },
+    moderation: { profanityTerms: [] },
+  }
+  const history = {
+    accountAgeDays: 1,
+    approvedPosts: 0,
+    rejectedPosts: 0,
+    violations: 0,
+    recentSubmissions: 1,
+    validReports: 0,
+  }
+  const safeMedia = { available: true, safe: true, score: 0, flags: [] }
+
+  const trusted = evaluateModerationSubmission({
+    title: 'A useful travel update',
+    content: 'Sharing a calm update for the community.',
+    settings,
+    history,
+    mediaScan: safeMedia,
+    trustedAccount: true,
+  })
+  assert.equal(trusted.autoPublish, true)
+  assert.equal(trusted.details.trustedAccount, true)
+
+  const configuredFilter = evaluateModerationSubmission({
+    title: 'A useful travel update',
+    content: 'This contains blockedphrase.',
+    settings: { ...settings, profanityTerms: ['blockedphrase'] },
+    history,
+    mediaScan: safeMedia,
+    trustedAccount: true,
+  })
+  assert.equal(configuredFilter.autoPublish, false)
+  assert.ok(configuredFilter.score.flags.includes('configured_language'))
+
+  const unavailableMedia = evaluateModerationSubmission({
+    title: 'A useful travel update',
+    content: 'Sharing a calm update for the community.',
+    settings,
+    history,
+    mediaScan: { available: false, safe: false, score: 0, flags: ['media_scan_unavailable'], reason: 'Media scanning is not configured; media submissions require human review.' },
+    trustedAccount: true,
+  })
+  assert.equal(unavailableMedia.autoPublish, false)
+  assert.match(unavailableMedia.reason, /Media scanning is not configured|Media scanning failed|media_scan_unavailable/i)
 })
 
 test('review queue puts high-risk and multi-report submissions before ordinary items', () => {

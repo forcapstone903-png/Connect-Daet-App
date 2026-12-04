@@ -159,6 +159,38 @@ export default function AdminRewardsSettingsPage() {
             </section>
 
             <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+              <div className="flex items-start gap-3">
+                <span className="rounded-xl bg-violet-50 p-2 text-violet-700"><Sparkles className="h-5 w-5" /></span>
+                <div>
+                  <h2 className="text-lg font-bold text-slate-800">Blog-reading rewards</h2>
+                  <p className="mt-1 text-sm text-slate-600">Reading progress is measured from text sections held in view while the browser tab is active. Each user can earn the configured points once per blog.</p>
+                </div>
+              </div>
+              <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <label className="text-sm font-medium text-slate-700">
+                  Points per qualifying blog
+                  <input type="number" min="0" max="1000" step="1" value={settings.blog_reading.points} onChange={(event) => setSettings((current) => ({ ...current, blog_reading: { ...current.blog_reading, points: Number(event.target.value) } }))} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2" />
+                </label>
+                <label className="text-sm font-medium text-slate-700">
+                  Text to read (%)
+                  <input type="number" min="1" max="100" step="1" value={settings.blog_reading.completion_percent} onChange={(event) => setSettings((current) => ({ ...current, blog_reading: { ...current.blog_reading, completion_percent: Number(event.target.value) } }))} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2" />
+                </label>
+                <label className="text-sm font-medium text-slate-700">
+                  Maximum blogs per day
+                  <input type="number" min="1" max="50" step="1" value={settings.blog_reading.daily_limit} onChange={(event) => setSettings((current) => ({ ...current, blog_reading: { ...current.blog_reading, daily_limit: Number(event.target.value) } }))} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2" />
+                </label>
+                <label className="text-sm font-medium text-slate-700">
+                  Seconds each section stays visible
+                  <input type="number" min="1" max="60" step="1" value={settings.blog_reading.section_dwell_seconds} onChange={(event) => setSettings((current) => ({ ...current, blog_reading: { ...current.blog_reading, section_dwell_seconds: Number(event.target.value) } }))} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2" />
+                </label>
+              </div>
+              <label className="mt-4 flex items-center gap-2 text-sm text-slate-700">
+                <input type="checkbox" checked={settings.blog_reading.enabled} onChange={(event) => setSettings((current) => ({ ...current, blog_reading: { ...current.blog_reading, enabled: event.target.checked } }))} className="h-4 w-4 accent-blue-600" />
+                Award points for blog reading
+              </label>
+            </section>
+
+            <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-start gap-3">
                   <span className="rounded-xl bg-amber-50 p-2 text-amber-700"><Sparkles className="h-5 w-5" /></span>

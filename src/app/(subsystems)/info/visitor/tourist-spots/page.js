@@ -75,6 +75,9 @@ export default function TouristSpotsPage() {
 function PlacesDirectory() {
   const router = useRouter()
   const pathname = usePathname()
+  const isUserView = pathname.startsWith('/info/user/')
+  const touristSpotsPath = isUserView ? '/info/user/tourist-spots' : '/info/visitor/tourist-spots'
+  const homeHref = isUserView ? '/info/user/dashboard' : '/info/visitor'
   const searchParams = useSearchParams()
   const typeParam = searchParams.get('type')
   const listingType = LISTING_TYPES.some((type) => type.value === typeParam) ? typeParam : 'all'
@@ -293,7 +296,7 @@ function PlacesDirectory() {
         {/* Mobile Header */}
         <header className="visitor-local-header sticky top-3 z-30 mb-6 rounded-[20px] border border-slate-200/80 bg-white/90 px-3 py-3 shadow-sm backdrop-blur md:px-5 lg:hidden">
           <div className="flex items-center justify-between gap-3">
-            <Link href="/info/visitor" className="flex items-center gap-3">
+            <Link href={homeHref} className="flex items-center gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900/5 p-1 shadow-sm ring-1 ring-slate-200">
                 <img src="/logo.png" alt="Daet tourism logo" className="h-full w-full rounded-lg object-cover" />
               </div>
@@ -311,7 +314,7 @@ function PlacesDirectory() {
               >
                 <SlidersHorizontal className="h-4 w-4" />
               </button>
-              <VisitorBackButton className="shrink-0" />
+              <VisitorBackButton className="shrink-0" fallbackHref={homeHref} />
             </div>
           </div>
 
@@ -335,7 +338,7 @@ function PlacesDirectory() {
 
         {/* Desktop top bar */}
         <div className="mb-6 hidden items-center justify-between gap-4 lg:flex">
-          <VisitorBackButton />
+          <VisitorBackButton fallbackHref={homeHref} />
           <label className="flex w-full max-w-xl items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-500 shadow-sm transition focus-within:border-sky-300 focus-within:ring-2 focus-within:ring-sky-100">
             <Search className="h-4 w-4" />
             <input
@@ -478,7 +481,7 @@ function PlacesDirectory() {
               {visibleSpots.map((spot, index) => (
               <Link
                 key={spot.id}
-                href={`/info/visitor/tourist-spots/${spot.id}`}
+                href={`${touristSpotsPath}/${spot.id}`}
                 ref={observe}
                 style={staggerDelay(index, 50, 400)}
                 className={`${styles.spotCard || ''} group flex h-full flex-col rounded-[20px] border border-slate-200 bg-white p-3 shadow-sm transition-all duration-300 hover:shadow-lg hover:border-sky-200 hover:-translate-y-1`}
@@ -517,15 +520,19 @@ function PlacesDirectory() {
                 <div className="mt-3 flex flex-1 flex-col">
                   <div className="flex items-start justify-between gap-2">
                     <h3 className="line-clamp-2 text-sm font-bold text-slate-800 transition group-hover:text-sky-700">{spot.name}</h3>
-                    {Number(spot.review_count) > 0 ? (
-                      <div className="flex shrink-0 items-center gap-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700" aria-label={`Rated ${Number(spot.rating).toFixed(1)} out of 5 from ${spot.review_count} reviews`}>
-                        <Star className="h-3 w-3 fill-current" />
-                        {Number(spot.rating).toFixed(1)}
-                        <span className="font-normal text-amber-600/80">({spot.review_count})</span>
-                      </div>
-                    ) : (
-                      <span className="shrink-0 rounded-full bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-600">New</span>
-                    )}
+                    <div className="flex shrink-0 flex-col items-end gap-1" aria-label={`${Number(spot.review_count) > 0 ? `Rated ${Number(spot.rating).toFixed(1)} out of 5` : 'Not rated yet'}; ${Number(spot.review_count) || 0} ${Number(spot.review_count) === 1 ? 'review' : 'reviews'}`}>
+                      {Number(spot.review_count) > 0 ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
+                          <Star className="h-3 w-3 fill-current" />
+                          {Number(spot.rating).toFixed(1)}
+                        </span>
+                      ) : (
+                        <span className="shrink-0 rounded-full bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-600">Not rated</span>
+                      )}
+                      <span className="text-[10px] font-medium text-slate-500">
+                        {Number(spot.review_count) || 0} {Number(spot.review_count) === 1 ? 'review' : 'reviews'}
+                      </span>
+                    </div>
                   </div>
 
                   <div className="mt-2 flex items-center gap-1 text-xs text-slate-500">

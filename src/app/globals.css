@@ -232,6 +232,34 @@ body {
   text-rendering: optimizeLegibility;
 }
 
+html,
+body {
+  scrollbar-color: rgb(148 163 184 / 45%) transparent;
+  scrollbar-width: thin;
+}
+
+html::-webkit-scrollbar,
+body::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+html::-webkit-scrollbar-track,
+body::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+html::-webkit-scrollbar-thumb,
+body::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgb(148 163 184 / 45%);
+}
+
+html::-webkit-scrollbar-thumb:hover,
+body::-webkit-scrollbar-thumb:hover {
+  background: rgb(148 163 184 / 70%);
+}
+
 h1,
 h2,
 h3 {
@@ -3735,6 +3763,12 @@ html.dark {
   max-width: 1600px;
   margin-inline: auto;
   padding: 1rem;
+}
+
+.admin-skeleton-page {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: min(1600px, calc(100vw - var(--admin-sidebar-width)));
 }
 
 .admin-page-content {

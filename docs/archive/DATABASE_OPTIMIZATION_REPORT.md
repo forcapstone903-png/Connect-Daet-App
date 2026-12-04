@@ -40,7 +40,7 @@ Those changes were preserved.
 
 ### Migration/deployment constraint
 
-The canonical [`SUPABASE_SETUP.md`](./SUPABASE_SETUP.md) records a read-only
+The canonical [`SUPABASE_SETUP.md`](../SUPABASE_SETUP.md) records a read-only
 linked-history check from 2026-11-21: local migration 118 was absent remotely;
 remote IDs 147–152 had no checked-in SQL; 080/081 were identical and both in
 remote history; and ten zero-byte local files also appeared remotely. This

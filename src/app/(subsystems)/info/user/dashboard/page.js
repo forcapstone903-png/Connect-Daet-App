@@ -31,6 +31,7 @@ import {
   Play,
   RefreshCw,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Star,
   Clock3,
@@ -44,27 +45,28 @@ import { supabase } from '@/lib/supabase'
 import { getAuthCookieFromDocument } from '@/lib/authCookies'
 import { clearUserCache, getCacheKey, invalidateCache, invalidateCachePrefix } from '@/lib/cache'
 import { normalizeAnnouncementRecord } from '@/lib/announcementSchema'
+import { getEffectiveAnnouncementStatus } from '@/lib/announcementLifecycle.mjs'
 import { getAuthorDisplayName } from '@/lib/userSocialDisplay'
 import { buildRepostFeedItem } from '@/lib/repostIdentity'
 import { isOwnOriginalPost } from '@/lib/postOwnership'
+import { PEOPLE_RECOMMENDATION_LIMIT } from '@/lib/personalizedRecommendationScoring.mjs'
 import SocialActionBar from '@/app/(subsystems)/info/components/user/SocialActionBar'
 import { SpotlightCarousel } from '@/app/(subsystems)/info/components/user/DashboardSpotlight'
 import QuoteRepostCard from '@/app/(subsystems)/info/components/user/QuoteRepostCard'
 import PostActionMenu from '@/app/(subsystems)/info/components/user/PostActionMenu'
 import Comments from '@/app/(subsystems)/info/components/user/Comments'
 import DailyFeedback from '@/app/(subsystems)/info/components/user/DailyFeedback'
-import UserProfileLink from '@/app/(subsystems)/info/components/user/UserProfileLink'
 import UserTopHeader from '@/app/(subsystems)/info/components/user/UserTopHeader'
 import AccountStatusNotice from '@/app/(subsystems)/info/components/user/AccountStatusNotice'
 import PostTimestamp from '@/app/(subsystems)/info/components/user/PostTimestamp'
 import DaetWeatherCard from '@/app/(subsystems)/info/components/user/DaetWeatherCard'
 import ConfirmationModal from '@/app/(subsystems)/info/components/ConfirmationModal'
-import { buildRecommendationProfile, FEED_RECOMMENDATION_DEFAULTS, getDaetDateString, isUpcomingEvent, rankFeedItems } from '@/lib/feedRecommendationEngine'
-import { isEligiblePeopleSuggestion } from '@/lib/personalizedRecommendationScoring.mjs'
+import { buildRecommendationProfile, FEED_RECOMMENDATION_DEFAULTS, getDaetDateString, isUpcomingEvent, rankFeedItems, sortFeedItems } from '@/lib/feedRecommendationEngine'
 import { normalizeUserInterests } from '@/lib/userInterests'
 import { getAnnouncementPinExpiry, getPinnedAnnouncement, isHiddenByFeedPreferences, prioritizeNewestCommunityPost, prioritizeOwnerFeedItems, prioritizePinnedFeedItems } from '@/lib/feedOrdering'
 import { trackUserActivity } from '@/lib/trackActivity'
-import { getPostImages } from '@/lib/postMedia'
+import { getPostImages, getPostVideos } from '@/lib/postMedia'
+import { setPendingPostMediaFiles } from '@/lib/pendingPostMedia'
 import { useRealtimeRefresh } from '@/lib/useRealtimeRefresh'
 import RealtimeStatus from '@/app/(subsystems)/info/components/user/RealtimeStatus'
 import FrequentlyAskedQuestions from '@/app/(subsystems)/info/components/FrequentlyAskedQuestions'
@@ -93,6 +95,13 @@ const FEED_TABS = [
   { value: 'forum', label: 'Forums' },
   { value: 'tourist_spot', label: 'Travel' },
   { value: 'other', label: 'Others' },
+]
+
+const FEED_SORT_OPTIONS = [
+  { value: 'recommended', label: 'Recommended' },
+  { value: 'popular', label: 'Popular' },
+  { value: 'discussed', label: 'Most discussed' },
+  { value: 'newest', label: 'Newest' },
 ]
 
 const DEDICATED_FEED_CATEGORIES = new Set(['event', 'blog', 'forum', 'tourist_spot'])
@@ -143,6 +152,28 @@ function getInitials(name = '') {
     .join('') || 'T'
 }
 
+function getPopularProfilePosts(profileResult) {
+  const content = profileResult?.content || {}
+  const entries = [
+    ...(content.user_posts || []).map((post) => ({ ...post, postType: 'Post', href: `/info/user/posts/${post.id}` })),
+    ...(content.blogs || []).map((post) => ({ ...post, postType: 'Blog', href: `/info/user/blogs/${post.id}` })),
+    ...(content.threads || []).map((post) => ({ ...post, postType: 'Forum', href: `/info/user/forums/${post.id}` })),
+  ]
+
+  return entries
+    .map((post) => ({
+      ...post,
+      engagement: Number(post.reactions_count || 0) + Number(post.comments_count || 0) * 2,
+      image: getPostImages({
+        ...post,
+        images: [...(Array.isArray(post.images) ? post.images : []), ...(Array.isArray(post.image_urls) ? post.image_urls : [])],
+      })[0]?.url || '',
+    }))
+    .sort((left, right) => right.engagement - left.engagement
+      || new Date(right.published_at || right.created_at || 0) - new Date(left.published_at || left.created_at || 0))
+    .slice(0, 5)
+}
+
 function SuggestedLocationCard({ spot }) {
   const image = getImageUrl(spot.featured_image || spot.images || spot.gallery_images, getDaetDestinationImage(spot.title))
 
@@ -189,6 +220,7 @@ export default function UserDashboardPage() {
   const [loading, setLoading] = useState(true)
   const [feedScope, setFeedScope] = useState('for-you')
   const [feedCategory, setFeedCategory] = useState('all')
+  const [feedSort, setFeedSort] = useState('recommended')
   const [error, setError] = useState(null)
 
   // Social engagement state (from feature spec: reactions, bookmarks, gamification)
@@ -213,6 +245,7 @@ export default function UserDashboardPage() {
   const [toastMessage, setToastMessage] = useState('')
   const [showReactions, setShowReactions] = useState(null)
   const bookmarkRequestsRef = useRef(new Set())
+  const mediaPickerRef = useRef(null)
   const [commentCounts, setCommentCounts] = useState({})
   const [hiddenPosts, setHiddenPosts] = useState(() => new Set())
   const [notInterestedTopics, setNotInterestedTopics] = useState(() => new Set())
@@ -220,12 +253,13 @@ export default function UserDashboardPage() {
   const [blogActionConfirm, setBlogActionConfirm] = useState(null)
   const [followedSuggestions, setFollowedSuggestions] = useState(() => new Set())
   const [pendingSuggestedFollows, setPendingSuggestedFollows] = useState(() => new Set())
+  const [updatingSuggestedFollows, setUpdatingSuggestedFollows] = useState(() => new Set())
   const [followingUserIds, setFollowingUserIds] = useState(() => new Set())
-  const [peopleRecommendationVisibility, setPeopleRecommendationVisibility] = useState({
-    visible: new Set(),
-    mutual: new Map(),
-    followerCounts: new Map(),
-  })
+  const [peopleFollowerCountOverrides, setPeopleFollowerCountOverrides] = useState(() => new Map())
+  const [selectedProfileId, setSelectedProfileId] = useState(null)
+  const [selectedProfileData, setSelectedProfileData] = useState(null)
+  const [selectedProfileLoading, setSelectedProfileLoading] = useState(false)
+  const [selectedProfileError, setSelectedProfileError] = useState('')
   const [personalizedRecommendations, setPersonalizedRecommendations] = useState({ people: [], stories: [], places: [], events: [] })
   const [recommendationsLoading, setRecommendationsLoading] = useState(false)
   const [recommendationsError, setRecommendationsError] = useState('')
@@ -614,12 +648,14 @@ export default function UserDashboardPage() {
       : item.type === 'tourist_spot'
         ? 'spot'
         : item.type
+    const signalItemType = favoriteTypeToFeedType(itemType)
     if (bookmarkRequestsRef.current.has(itemKey)) return
     bookmarkRequestsRef.current.add(itemKey)
     const nextSaved = new Set(savedItems)
+    const wasSaved = nextSaved.has(itemKey)
 
     try {
-      const action = nextSaved.has(itemKey) ? 'remove' : 'save'
+      const action = wasSaved ? 'remove' : 'save'
       const response = await fetch('/info/api/user/favorites', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -639,6 +675,15 @@ export default function UserDashboardPage() {
         setToastMessage('Saved for later!')
       }
       setSavedItems(nextSaved)
+      setUserSignals((current) => ({
+        ...current,
+        favorites: wasSaved
+          ? current.favorites.filter((favorite) => !(favorite.item_type === signalItemType && favorite.item_id === item.id))
+          : [...current.favorites.filter((favorite) => !(favorite.item_type === signalItemType && favorite.item_id === item.id)), {
+              item_type: signalItemType,
+              item_id: item.id,
+            }],
+      }))
       invalidateCache(getDashboardCacheKey(userId))
     } catch (error) {
       console.error('Save update failed:', error?.message || error)
@@ -669,12 +714,6 @@ export default function UserDashboardPage() {
       .map(([name, count]) => ({ name, count }))
   }, [feed, savedItems])
 
-  const peopleCandidateIds = useMemo(() => [...new Set(feed
-    .map((item) => item.author?.id)
-    .filter((id) => id && id !== userId && !followingUserIds.has(id)))]
-    .slice(0, 80), [feed, userId, followingUserIds])
-  const peopleRecommendationKey = peopleCandidateIds.join('|')
-
   const suggestions = useMemo(() => {
     const availableFeed = feed.filter((item) => !item.is_repost
       && !item.isRepost
@@ -693,44 +732,11 @@ export default function UserDashboardPage() {
       userFollows: followingUserIds,
       now: feedNow,
     })
-    const peopleByAuthor = new Map()
-    const visiblePeopleIds = peopleRecommendationVisibility.key === peopleRecommendationKey
-      ? peopleRecommendationVisibility.visible
-      : new Set()
-    const mutualPeopleRanks = peopleRecommendationVisibility.key === peopleRecommendationKey
-      ? peopleRecommendationVisibility.mutual
-      : new Map()
-    const hasSuggestionSignal = (person) => isEligiblePeopleSuggestion({
-      shares_interests: person.shares_interests,
-      follower_count: person.follower_count
-        ?? person.followers_count
-        ?? peopleRecommendationVisibility.followerCounts.get(person.id),
-    })
-    rankedItems.forEach((item) => {
-      const author = item.author
-      if (!author?.id
-        || author.id === userId
-        || followingUserIds.has(author.id)
-        || followedSuggestions.has(author.id)
-        || !visiblePeopleIds.has(author.id)) return
-
-      const score = item.recommendationScore
-        + FEED_RECOMMENDATION_DEFAULTS.weights.relationship * (mutualPeopleRanks.get(author.id) || 0)
-      const current = peopleByAuthor.get(author.id)
-      if (!current || score > current.score) peopleByAuthor.set(author.id, { author, score })
-    })
     const eligiblePersonalizedPeople = personalizedRecommendations.people.filter((person) =>
       !followingUserIds.has(person.id)
       && !followedSuggestions.has(person.id)
-      && hasSuggestionSignal(person)
     )
-    const suggestedPeople = eligiblePersonalizedPeople.length
-      ? eligiblePersonalizedPeople.slice(0, 3)
-      : [...peopleByAuthor.values()]
-        .filter(({ author }) => hasSuggestionSignal(author))
-        .sort((left, right) => right.score - left.score)
-        .slice(0, 3)
-        .map(({ author }) => author)
+    const suggestedPeople = eligiblePersonalizedPeople.slice(0, PEOPLE_RECOMMENDATION_LIMIT)
     const suggestedLocations = [...new Map(
       rankedItems.filter((item) => item.type === 'tourist_spot').map((spot) => [spot.id, spot])
     ).values()].slice(0, 4)
@@ -744,54 +750,19 @@ export default function UserDashboardPage() {
       suggestedContent,
       suggestedLocations,
     }
-  }, [feed, userId, followingUserIds, followedSuggestions, userSignals, feedNow, hiddenPosts, notInterestedTopics, peopleRecommendationVisibility, peopleRecommendationKey, personalizedRecommendations])
+  }, [feed, userId, followingUserIds, followedSuggestions, userSignals, feedNow, hiddenPosts, notInterestedTopics, personalizedRecommendations])
+  const selectedProfile = selectedProfileData?.profile?.id === selectedProfileId ? selectedProfileData : null
+  const popularProfilePosts = useMemo(() => getPopularProfilePosts(selectedProfile), [selectedProfile])
 
-  useEffect(() => {
-    let active = true
-    if (!userId || !peopleCandidateIds.length) return () => { active = false }
-
-    const loadPeopleRecommendationVisibility = async () => {
-      try {
-        const response = await fetch('/info/api/user/recommendations/people', {
-          method: 'POST',
-          credentials: 'same-origin',
-          cache: 'no-store',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ candidateIds: peopleCandidateIds }),
-        })
-        const result = await response.json().catch(() => ({}))
-        if (!response.ok || !result.success) {
-          throw new Error(result.message || `Unable to load people recommendations (${response.status}).`)
-        }
-        if (!active) return
-        const mutualFollowerIds = result.mutual_follower_user_ids || []
-        setPeopleRecommendationVisibility({
-          key: peopleRecommendationKey,
-          visible: new Set(result.visible_user_ids || []),
-          mutual: new Map(mutualFollowerIds.map((id, index) => [id, 1 - index / mutualFollowerIds.length])),
-          followerCounts: new Map(Object.entries(result.follower_counts || {}).map(([id, count]) => [id, Number(count)])),
-        })
-      } catch (recommendationError) {
-        console.error('People recommendation lookup failed:', recommendationError)
-        if (active) setPeopleRecommendationVisibility({
-          key: peopleRecommendationKey,
-          visible: new Set(),
-          mutual: new Map(),
-          followerCounts: new Map(),
-        })
-      }
-    }
-
-    void loadPeopleRecommendationVisibility()
-    return () => { active = false }
-  }, [peopleCandidateIds, peopleRecommendationKey, userId])
-
-  const loadPersonalizedRecommendations = useCallback(async (refresh = false) => {
+  const loadPersonalizedRecommendations = useCallback(async (refresh = false, excludePeople = []) => {
     if (!userId) return
     setRecommendationsLoading(true)
     setRecommendationsError('')
     try {
-      const response = await fetch(`/info/api/user/recommendations?limit=10${refresh ? '&refresh=1' : ''}`, {
+      const exclusionQuery = excludePeople.length
+        ? `&excludePeople=${encodeURIComponent(excludePeople.join(','))}`
+        : ''
+      const response = await fetch(`/info/api/user/recommendations?limit=20${refresh ? '&refresh=1' : ''}${exclusionQuery}`, {
         credentials: 'same-origin',
         cache: 'no-store',
       })
@@ -809,6 +780,37 @@ export default function UserDashboardPage() {
       setRecommendationsLoading(false)
     }
   }, [userId])
+
+  useEffect(() => {
+    if (!selectedProfileId) return undefined
+
+    const controller = new AbortController()
+    const loadSelectedProfile = async () => {
+      setSelectedProfileLoading(true)
+      try {
+        const response = await fetch(`/info/api/users/${encodeURIComponent(selectedProfileId)}`, {
+          credentials: 'same-origin',
+          cache: 'no-store',
+          signal: controller.signal,
+        })
+        const result = await response.json().catch(() => ({}))
+        if (!response.ok || !result.success) {
+          throw new Error(result.message || 'Unable to load this profile.')
+        }
+        setSelectedProfileData(result)
+      } catch (profileError) {
+        if (profileError.name !== 'AbortError') {
+          console.error('Suggested profile load failed:', profileError)
+          setSelectedProfileError(profileError.message || 'Unable to load this profile.')
+        }
+      } finally {
+        if (!controller.signal.aborted) setSelectedProfileLoading(false)
+      }
+    }
+
+    void loadSelectedProfile()
+    return () => controller.abort()
+  }, [selectedProfileId])
 
   useEffect(() => {
     queueMicrotask(() => {
@@ -832,12 +834,14 @@ export default function UserDashboardPage() {
     return () => window.removeEventListener('daet-user-interests-updated', handleInterestsUpdated)
   }, [loadPersonalizedRecommendations])
 
-  const followSuggestedPerson = async (personId) => {
+  const followSuggestedPerson = async (personId, isFollowing = followingUserIds.has(personId) || followedSuggestions.has(personId)) => {
     if (!userId) return
+    if (updatingSuggestedFollows.has(personId)) return
+    const isPending = pendingSuggestedFollows.has(personId)
+    setUpdatingSuggestedFollows((previous) => new Set([...previous, personId]))
     try {
-      const isPending = pendingSuggestedFollows.has(personId)
       const response = await fetch(`/info/api/users/${personId}/follow`, {
-        method: isPending ? 'DELETE' : 'POST',
+        method: isPending || isFollowing ? 'DELETE' : 'POST',
         credentials: 'same-origin',
       })
       const result = await response.json()
@@ -853,6 +857,25 @@ export default function UserDashboardPage() {
       } else if (result.is_following) {
         setFollowingUserIds((previous) => new Set([...previous, personId]))
         setFollowedSuggestions((previous) => new Set([...previous, personId]))
+        setPeopleFollowerCountOverrides((previous) => new Map(previous).set(personId, Number(result.followers_count) || 0))
+        setSelectedProfileData((previous) => previous?.profile?.id === personId
+          ? { ...previous, is_following: true, followers_count: Number(result.followers_count) || 0 }
+          : previous)
+      } else if (isFollowing) {
+        setFollowingUserIds((previous) => {
+          const next = new Set(previous)
+          next.delete(personId)
+          return next
+        })
+        setFollowedSuggestions((previous) => {
+          const next = new Set(previous)
+          next.delete(personId)
+          return next
+        })
+        setPeopleFollowerCountOverrides((previous) => new Map(previous).set(personId, Number(result.followers_count) || 0))
+        setSelectedProfileData((previous) => previous?.profile?.id === personId
+          ? { ...previous, is_following: false, followers_count: Number(result.followers_count) || 0 }
+          : previous)
       } else {
         throw new Error('The follow action did not complete.')
       }
@@ -863,6 +886,12 @@ export default function UserDashboardPage() {
       console.error('Suggested follow failed:', followError?.message || followError)
       setToastMessage(followError?.message || 'Unable to follow this person right now')
       setTimeout(() => setToastMessage(''), 2500)
+    } finally {
+      setUpdatingSuggestedFollows((previous) => {
+        const next = new Set(previous)
+        next.delete(personId)
+        return next
+      })
     }
   }
 
@@ -1188,7 +1217,7 @@ export default function UserDashboardPage() {
         const [blogStats, eventStats, announcementStats] = await Promise.all([
           supabase.from(TABLES.BLOGS).select('id', { count: 'exact', head: true }).eq('status', 'published'),
           supabase.from(TABLES.EVENTS).select('id', { count: 'exact', head: true }).eq('status', 'published').eq('approval_status', 'approved'),
-          supabase.from(TABLES.ANNOUNCEMENTS).select('id', { count: 'exact', head: true }).eq('status', 'published'),
+          supabase.from(TABLES.ANNOUNCEMENTS).select('id', { count: 'exact', head: true }).eq('status', 'published').gt('expires_at', new Date().toISOString()),
         ])
 
         if (blogStats.error || eventStats.error || announcementStats.error) {
@@ -1425,6 +1454,7 @@ export default function UserDashboardPage() {
             .from(TABLES.ANNOUNCEMENTS)
             .select('id, title, announcement_type, severity, audience, priority, published_at, expires_at, image_url, video_url, content, created_by, updated_at, status')
             .eq('status', 'published')
+            .gt('expires_at', new Date().toISOString())
             .order('published_at', { ascending: false })
             .limit(4),
           Promise.all([
@@ -1702,6 +1732,7 @@ export default function UserDashboardPage() {
   const filteredFeed = useMemo(() => {
     let result = feed.filter((item) => {
       if (item.is_repost || item.isRepost) return false
+      if (item.type === 'announcement' && getEffectiveAnnouncementStatus(item, feedNow) !== 'published') return false
       if (item.type === 'event' && !isUpcomingEvent(item, feedNow)) return false
       if (isHiddenByFeedPreferences(item, userId, hiddenPosts, notInterestedTopics)) return false
       if (feedCategory === 'other') {
@@ -1810,13 +1841,21 @@ export default function UserDashboardPage() {
       ? getPinnedAnnouncement(rankedResult, feedNow)
       : null
     const hasSavedInterests = recommendationProfile.preferredCategories.length > 0
+    let orderedResult
     if (feedScope === 'for-you' && hasSavedInterests) {
-      return pinnedAnnouncement
+      orderedResult = pinnedAnnouncement
         ? [pinnedAnnouncement, ...rankedResult.filter((item) => item.id !== pinnedAnnouncement.id)]
         : rankedResult
+    } else {
+      orderedResult = prioritizeNewestCommunityPost(prioritizeOwnerFeedItems(rankedResult, userId, pinnedAnnouncement?.id))
     }
-    return prioritizeNewestCommunityPost(prioritizeOwnerFeedItems(rankedResult, userId, pinnedAnnouncement?.id))
-  }, [feed, feedScope, feedCategory, userSignals, hiddenPosts, notInterestedTopics, feedNow, newRepostIds, savedItems, followingUserIds, userId])
+    if (feedSort === 'recommended') return orderedResult
+
+    const sortedResult = sortFeedItems(orderedResult, feedSort)
+    return pinnedAnnouncement
+      ? [pinnedAnnouncement, ...sortedResult.filter((item) => item.id !== pinnedAnnouncement.id)]
+      : sortedResult
+  }, [feed, feedScope, feedCategory, feedSort, userSignals, hiddenPosts, notInterestedTopics, feedNow, newRepostIds, savedItems, followingUserIds, userId])
 
   const pinnedAnnouncementId = feedScope === 'for-you'
     && feedCategory === 'all'
@@ -1828,12 +1867,16 @@ export default function UserDashboardPage() {
   useEffect(() => {
     const now = Date.now()
     const pinnedAnnouncement = getPinnedAnnouncement(feed, now)
-    if (!pinnedAnnouncement) return undefined
+    const expiryDeadlines = feed
+      .filter((item) => item.type === 'announcement')
+      .map((item) => Date.parse(item.expires_at || ''))
+      .filter((expiresAt) => Number.isFinite(expiresAt) && expiresAt > now)
+    const pinExpiry = pinnedAnnouncement ? getAnnouncementPinExpiry(pinnedAnnouncement) : null
+    if (pinExpiry !== null && pinExpiry > now) expiryDeadlines.push(pinExpiry)
+    if (!expiryDeadlines.length) return undefined
 
-    const pinExpiry = getAnnouncementPinExpiry(pinnedAnnouncement)
-    if (pinExpiry === null) return undefined
-
-    const timer = window.setTimeout(() => setFeedNow(Date.now()), Math.max(pinExpiry - now + 50, 0))
+    const nextDeadline = Math.min(...expiryDeadlines)
+    const timer = window.setTimeout(() => setFeedNow(Date.now()), Math.max(nextDeadline - now + 1, 0))
     const refreshClockWhenVisible = () => {
       if (document.visibilityState === 'visible') setFeedNow(Date.now())
     }
@@ -1954,82 +1997,218 @@ export default function UserDashboardPage() {
   const renderPeopleSuggestionCard = () => {
     if (suspendedLimitedAccess) return null
     if (feedScope !== 'for-you' || feedCategory !== 'all') return null
-    if (!suggestions.suggestedPeople.length) return null
 
     return (
       <section className="people-suggestions usr-card rounded-[18px] border border-sky-100 bg-sky-50 p-3 sm:p-4" aria-label="People to follow">
         <div className="mb-3 flex items-center gap-2 text-sky-800">
           <UserPlus className="h-4 w-4" aria-hidden="true" />
           <h2 className="people-suggestions-heading text-sm font-black">People to follow</h2>
-          <button
-            type="button"
-            onClick={() => void loadPersonalizedRecommendations(true)}
-            disabled={recommendationsLoading}
-            className="ml-auto inline-flex h-8 items-center gap-1 rounded-full px-2 text-[10px] font-bold hover:bg-white"
-            aria-label="Refresh recommendations"
+          <Link
+            href="/info/user/people-to-follow"
+            className="ml-auto inline-flex h-8 items-center rounded-full px-2 text-[11px] font-bold hover:bg-white"
           >
-            <RefreshCw className={`h-3.5 w-3.5 ${recommendationsLoading ? 'usr-spin' : ''}`} aria-hidden="true" />
-            Refresh
-          </button>
+            View all
+          </Link>
         </div>
-        <div className="grid grid-flow-col auto-cols-[minmax(170px,1fr)] gap-3 overflow-x-auto pb-2 sm:grid-flow-row sm:grid-cols-3">
-          {suggestions.suggestedPeople.map((person) => {
-            const isFollowing = followingUserIds.has(person.id) || followedSuggestions.has(person.id)
-            const hasPendingRequest = pendingSuggestedFollows.has(person.id)
-            const followerCount = Number(
-              person.follower_count
-              ?? person.followers_count
-              ?? peopleRecommendationVisibility.followerCounts.get(person.id)
-              ?? 0
-            )
-            const bio = typeof person.bio === 'string' ? person.bio.trim() : ''
-            return (
-              <article key={person.id} className="people-suggestion-card flex min-w-0 flex-col overflow-hidden rounded-2xl border border-sky-100 bg-white p-2.5 shadow-sm">
-                <UserProfileLink user={person} className="group flex min-w-0 flex-1 flex-col text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500">
-                  <span className="relative mx-auto block h-24 w-24 overflow-hidden rounded-full bg-gradient-to-br from-sky-100 to-blue-200 sm:h-28 sm:w-28">
-                    {person.profile_image_url ? (
-                      <Image
-                        src={person.profile_image_url}
-                        alt=""
-                        fill
-                        sizes="112px"
-                        unoptimized
-                        className="object-cover transition-transform duration-300 group-hover:scale-105"
-                      />
-                    ) : (
-                      <span className="flex h-full w-full items-center justify-center text-2xl font-bold text-sky-800">
-                        {getInitials(person.full_name)}
-                      </span>
-                    )}
-                  </span>
-                  <span className="flex flex-1 flex-col items-center px-2 py-2">
-                    <span className="people-suggestion-name line-clamp-2 text-sm font-bold leading-snug text-slate-900">
-                      {person.full_name || 'Community member'}
-                    </span>
-                    <span className="people-suggestion-count mt-1 inline-flex items-center gap-1 text-xs font-semibold text-amber-600">
-                      <Star className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
-                      <span>{Number.isFinite(followerCount) ? followerCount.toLocaleString() : '0'} followers</span>
-                    </span>
-                    <span className="people-suggestion-bio mt-1.5 min-h-8 leading-snug text-slate-600">
-                      {bio ? <span className="line-clamp-2">{bio}</span> : null}
-                    </span>
-                  </span>
-                </UserProfileLink>
+        <div className={`grid gap-4 ${selectedProfileId ? 'grid-cols-1 lg:grid-cols-[minmax(0,1.15fr)_minmax(300px,0.85fr)]' : 'grid-cols-1'}`}>
+          <div className="min-w-0">
+            {recommendationsError && !suggestions.suggestedPeople.length ? (
+              <p className="rounded-xl bg-white px-3 py-4 text-center text-sm text-rose-700" role="status">{recommendationsError}</p>
+            ) : suggestions.suggestedPeople.length ? (
+              <div className={`grid gap-3 pb-1 ${selectedProfileId ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3 lg:grid-cols-4'}`}>
+                {suggestions.suggestedPeople.map((person) => {
+                  const isFollowing = followingUserIds.has(person.id) || followedSuggestions.has(person.id)
+                  const hasPendingRequest = pendingSuggestedFollows.has(person.id)
+                  const isUpdatingFollow = updatingSuggestedFollows.has(person.id)
+                  const followerCount = peopleFollowerCountOverrides.get(person.id)
+                    ?? Number(person.follower_count
+                      ?? person.followers_count
+                      ?? 0)
+                  const bio = typeof person.bio === 'string' ? person.bio.trim() : ''
+                  return (
+                    <article key={person.id} className="people-suggestion-card flex min-w-0 flex-col overflow-hidden rounded-2xl border border-sky-100 bg-white p-2.5 shadow-sm">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (selectedProfileId === person.id) return
+                          setSelectedProfileId(person.id)
+                          setSelectedProfileData(null)
+                          setSelectedProfileError('')
+                          setSelectedProfileLoading(true)
+                        }}
+                        aria-label={`View ${person.full_name || 'community member'}'s profile`}
+                        aria-expanded={selectedProfileId === person.id}
+                        className="group flex min-w-0 flex-1 flex-col text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500"
+                      >
+                        <span className="relative mx-auto block h-20 w-20 overflow-hidden rounded-full bg-gradient-to-br from-sky-100 to-blue-200 sm:h-24 sm:w-24">
+                          {person.profile_image_url ? (
+                            <Image
+                              src={person.profile_image_url}
+                              alt=""
+                              fill
+                              sizes="96px"
+                              unoptimized
+                              className="object-cover transition-transform duration-300 group-hover:scale-105"
+                            />
+                          ) : (
+                            <span className="flex h-full w-full items-center justify-center text-2xl font-bold text-sky-800">
+                              {getInitials(person.full_name)}
+                            </span>
+                          )}
+                        </span>
+                        <span className="flex flex-1 flex-col items-center px-1 py-2">
+                          <span className="people-suggestion-name line-clamp-2 text-sm font-bold leading-snug text-slate-900">
+                            {person.full_name || 'Community member'}
+                          </span>
+                          <span className="people-suggestion-count mt-1 inline-flex items-center gap-1 text-xs font-semibold text-amber-600">
+                            <Star className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                            <span>{Number(followerCount).toLocaleString()} followers</span>
+                          </span>
+                          <span className="people-suggestion-bio mt-1.5 min-h-8 leading-snug text-slate-600">
+                            {bio ? <span className="line-clamp-2">{bio}</span> : null}
+                          </span>
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void followSuggestedPerson(person.id, isFollowing)}
+                        disabled={isUpdatingFollow}
+                        className={`people-suggestion-follow usr-press mt-1 inline-flex min-h-10 items-center justify-center rounded-full px-4 text-xs font-bold transition-colors ${
+                          isFollowing
+                            ? 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                            : 'bg-sky-600 text-white hover:bg-sky-700'
+                        }`}
+                      >
+                        {isUpdatingFollow ? 'Updating…' : isFollowing ? 'Following' : hasPendingRequest ? 'Cancel request' : 'Follow'}
+                      </button>
+                    </article>
+                  )
+                })}
+              </div>
+            ) : (
+              <p className="rounded-xl bg-white px-3 py-4 text-center text-sm text-slate-500">
+                {recommendationsLoading ? 'Finding people to follow…' : 'No eligible people to show right now.'}
+              </p>
+            )}
+          </div>
+          {selectedProfileId && (
+            <aside
+              key={selectedProfileId}
+              className="min-w-0 overflow-hidden rounded-2xl border border-sky-100 bg-white shadow-sm animate-[content-studio-drawer-in_.24s_ease-out] motion-reduce:animate-none"
+              aria-label="Selected profile"
+            >
+              <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+                <h3 className="text-sm font-bold text-slate-900">Profile</h3>
                 <button
                   type="button"
-                  onClick={() => void followSuggestedPerson(person.id)}
-                  disabled={isFollowing}
-                  className={`people-suggestion-follow usr-press mt-1 inline-flex min-h-10 items-center justify-center rounded-full px-4 text-xs font-bold transition-colors ${
-                    isFollowing
-                      ? 'bg-slate-100 text-slate-500'
-                      : 'bg-sky-600 text-white hover:bg-sky-700'
-                  }`}
+                  onClick={() => {
+                    setSelectedProfileId(null)
+                    setSelectedProfileData(null)
+                    setSelectedProfileError('')
+                    setSelectedProfileLoading(false)
+                  }}
+                  className="inline-flex h-8 items-center gap-1 rounded-full px-3 text-xs font-bold text-slate-600 hover:bg-slate-100"
+                  aria-label="Close profile panel"
                 >
-                  {isFollowing ? 'Following' : hasPendingRequest ? 'Cancel request' : 'Follow'}
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  Close
                 </button>
-              </article>
-            )
-          })}
+              </div>
+              {selectedProfileLoading && !selectedProfile ? (
+                <p className="px-4 py-8 text-center text-sm text-slate-500" role="status">Loading profile…</p>
+              ) : selectedProfileError ? (
+                <p className="px-4 py-8 text-center text-sm text-rose-700" role="alert">{selectedProfileError}</p>
+              ) : selectedProfile ? (
+                <div className="max-h-[70vh] overflow-y-auto">
+                  <div className="relative h-28 bg-gradient-to-r from-sky-200 to-blue-300">
+                    {selectedProfile.profile.cover_photo_url && (
+                      <Image
+                        src={selectedProfile.profile.cover_photo_url}
+                        alt=""
+                        fill
+                        sizes="(max-width: 1024px) 100vw, 40vw"
+                        unoptimized
+                        className="object-cover"
+                      />
+                    )}
+                  </div>
+                  <div className="px-4 pb-4">
+                    <div className="-mt-10 flex items-end justify-between gap-3">
+                      <span className="relative block h-20 w-20 shrink-0 overflow-hidden rounded-full border-4 border-white bg-sky-100">
+                        {selectedProfile.profile.profile_image_url ? (
+                          <Image src={selectedProfile.profile.profile_image_url} alt="" fill sizes="80px" unoptimized className="object-cover" />
+                        ) : (
+                          <span className="flex h-full items-center justify-center text-xl font-bold text-sky-800">
+                            {getInitials(selectedProfile.profile.full_name)}
+                          </span>
+                        )}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void followSuggestedPerson(
+                          selectedProfile.profile.id,
+                          Boolean(selectedProfile.is_following || followingUserIds.has(selectedProfile.profile.id) || followedSuggestions.has(selectedProfile.profile.id))
+                        )}
+                        disabled={updatingSuggestedFollows.has(selectedProfile.profile.id)}
+                        className={`mb-1 mr-2 inline-flex min-h-9 translate-y-1 items-center justify-center rounded-full px-4 text-xs font-bold ${
+                          selectedProfile.is_following || followingUserIds.has(selectedProfile.profile.id) || followedSuggestions.has(selectedProfile.profile.id)
+                            ? 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                            : 'bg-sky-600 text-white hover:bg-sky-700'
+                        }`}
+                      >
+                        {updatingSuggestedFollows.has(selectedProfile.profile.id)
+                          ? 'Updating…'
+                          : selectedProfile.is_following || followingUserIds.has(selectedProfile.profile.id) || followedSuggestions.has(selectedProfile.profile.id)
+                            ? 'Following'
+                            : pendingSuggestedFollows.has(selectedProfile.profile.id) ? 'Cancel request' : 'Follow'}
+                      </button>
+                    </div>
+                    <h4 className="mt-3 text-lg font-black leading-tight text-slate-900">
+                      {selectedProfile.profile.full_name || 'Community member'}
+                    </h4>
+                    {selectedProfile.profile.username && (
+                      <p className="mt-0.5 text-sm text-sky-700">@{selectedProfile.profile.username}</p>
+                    )}
+                    <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-600">
+                      {selectedProfile.profile.bio || 'No bio added yet.'}
+                    </p>
+                    <div className="mt-3 flex gap-5 text-xs text-slate-600">
+                      <span><strong className="text-slate-900">{Number(selectedProfile.followers_count || 0).toLocaleString()}</strong> followers</span>
+                      <span><strong className="text-slate-900">{Number(selectedProfile.following_count || 0).toLocaleString()}</strong> following</span>
+                    </div>
+                    <h5 className="mt-5 border-t border-slate-100 pt-4 text-sm font-bold text-slate-900">Popular posts</h5>
+                    {popularProfilePosts.length ? (
+                      <div className="mt-3 space-y-3">
+                        {popularProfilePosts.map((post) => (
+                          <Link
+                            key={`${post.postType}:${post.id}`}
+                            href={post.href}
+                            className="block overflow-hidden rounded-xl border border-slate-100 bg-slate-50 transition-colors hover:bg-sky-50"
+                          >
+                            {post.image && (
+                              <span className="relative block h-32 bg-slate-200">
+                                <Image src={post.image} alt="" fill sizes="(max-width: 1024px) 100vw, 40vw" unoptimized className="object-cover" />
+                              </span>
+                            )}
+                            <span className="block p-3">
+                              <span className="text-[10px] font-bold uppercase tracking-wide text-sky-700">{post.postType}</span>
+                              <span className="mt-1 block line-clamp-2 text-sm font-semibold text-slate-900">{post.title || post.content || 'Community post'}</span>
+                              <span className="mt-2 flex items-center gap-4 text-xs text-slate-500">
+                                <span>{Number(post.reactions_count || 0).toLocaleString()} reactions</span>
+                                <span className="inline-flex items-center gap-1"><MessageSquare className="h-3 w-3" aria-hidden="true" />{Number(post.comments_count || 0).toLocaleString()} comments</span>
+                              </span>
+                            </span>
+                          </Link>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="mt-2 text-xs text-slate-500">No public posts yet.</p>
+                    )}
+                  </div>
+                </div>
+              ) : null}
+            </aside>
+          )}
         </div>
       </section>
     )
@@ -2050,10 +2229,17 @@ export default function UserDashboardPage() {
 
   const quickActions = [
     { href: '/info/user/blogs/new', label: 'Write a story', icon: PenLine, tone: 'bg-violet-50 text-violet-700 hover:bg-violet-100' },
-    { href: '/info/user/blogs/new?share=media', label: 'Photo or video', icon: ImagePlus, tone: 'bg-sky-50 text-sky-700 hover:bg-sky-100' },
+    { label: 'Photo or video', icon: ImagePlus, tone: 'bg-sky-50 text-sky-700 hover:bg-sky-100', mediaPicker: true },
     { href: '/info/visitor/events', label: 'Events', icon: CalendarDays, tone: 'bg-amber-50 text-amber-700 hover:bg-amber-100' },
     { href: '/info/user/rewards', label: 'Rewards', icon: Gift, tone: 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100' },
   ]
+  const handleMediaFilesSelected = (event) => {
+    const files = Array.from(event.currentTarget.files || [])
+    event.currentTarget.value = ''
+    if (!files.length) return
+    setPendingPostMediaFiles(files, userId)
+    router.push('/info/user/blogs/new?share=media')
+  }
 
   const firstStory = personalizedRecommendations.stories[0]
   const firstPlace = personalizedRecommendations.places[0]
@@ -2274,21 +2460,40 @@ export default function UserDashboardPage() {
             <span className="dashboard-profile-avatar flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#16766f] text-[11px] font-black text-white">
               {userAvatarUrl ? <img src={userAvatarUrl} alt="" className="h-full w-full object-cover" /> : getInitials(userName)}
             </span>
-            <Link href="/info/user/blogs/new" className="usr-press flex min-h-[54px] flex-1 items-center rounded-full border border-slate-200 bg-slate-50 px-5 py-3 text-sm font-medium text-slate-500 transition hover:border-sky-300 hover:bg-white hover:text-slate-700">
+            <Link href="/info/user/blogs/new?share=community_post" className="usr-press flex min-h-[54px] flex-1 items-center rounded-full border border-slate-200 bg-slate-50 px-5 py-3 text-sm font-medium text-slate-500 transition hover:border-sky-300 hover:bg-white hover:text-slate-700">
               Share something with Daet...
             </Link>
-            <Link href="/info/user/blogs/new" aria-label="Create a post" title="Create a post" className="usr-press flex h-[54px] w-[54px] shrink-0 items-center justify-center rounded-2xl bg-blue-600 text-white shadow-[0_8px_18px_rgba(37,99,235,0.22)] transition hover:bg-blue-700">
+            <Link href="/info/user/blogs/new?share=community_post" aria-label="Create a post" title="Create a post" className="usr-press flex h-[54px] w-[54px] shrink-0 items-center justify-center rounded-2xl bg-blue-600 text-white shadow-[0_8px_18px_rgba(37,99,235,0.22)] transition hover:bg-blue-700">
               <Zap className="h-4 w-4" aria-hidden="true" />
             </Link>
           </div>
           <div className="mt-3 grid grid-cols-2 gap-2 border-t border-slate-200 pt-3 sm:grid-cols-4">
-            {quickActions.map(({ href, label, icon: Icon, tone }) => (
+            {quickActions.map(({ href, label, icon: Icon, tone, mediaPicker }) => mediaPicker ? (
+              <button
+                key={label}
+                type="button"
+                onClick={() => mediaPickerRef.current?.click()}
+                className={`usr-press usr-lift flex items-center justify-center gap-2 rounded-xl border border-transparent px-3 py-2.5 text-[11px] font-bold ${tone}`}
+              >
+                <Icon className="h-4 w-4" aria-hidden="true" />
+                <span className="truncate">{label}</span>
+              </button>
+            ) : (
               <Link key={href} href={href} className={`usr-press usr-lift flex items-center justify-center gap-2 rounded-xl border border-transparent px-3 py-2.5 text-[11px] font-bold ${tone}`}>
                 <Icon className="h-4 w-4" aria-hidden="true" />
                 <span className="truncate">{label}</span>
               </Link>
             ))}
           </div>
+          <input
+            ref={mediaPickerRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm"
+            multiple
+            onChange={handleMediaFilesSelected}
+            className="sr-only"
+            aria-label="Choose photos or videos"
+          />
         </section>}
 
         {!loading && (
@@ -2312,32 +2517,51 @@ export default function UserDashboardPage() {
         )}
 
         <div className="medium-home-tabs-wrap sticky top-[90px] z-30 mb-3 lg:top-16">
-          <div className="usr-rail medium-home-tabs" role="tablist" aria-label="Home feed">
-            {FEED_TABS.map(({ value, label, scope }) => (
-              <button
-                key={value}
-                type="button"
-                role="tab"
-                aria-selected={value === 'for-you'
-                  ? feedScope === value && feedCategory === 'all'
-                  : scope
-                    ? feedScope === value
-                    : feedScope === 'for-you' && feedCategory === value}
-                onClick={() => {
-                  if (scope) {
-                    setFeedScope(value)
-                    setFeedCategory('all')
-                  } else {
-                    setFeedScope('for-you')
-                    setFeedCategory(value)
-                  }
+          <div className="medium-home-tabs-row">
+            <div className="usr-rail medium-home-tabs" role="tablist" aria-label="Home feed">
+              {FEED_TABS.map(({ value, label, scope }) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="tab"
+                  aria-selected={value === 'for-you'
+                    ? feedScope === value && feedCategory === 'all'
+                    : scope
+                      ? feedScope === value
+                      : feedScope === 'for-you' && feedCategory === value}
+                  onClick={() => {
+                    if (scope) {
+                      setFeedScope(value)
+                      setFeedCategory('all')
+                    } else {
+                      setFeedScope('for-you')
+                      setFeedCategory(value)
+                    }
+                    setFeedVisibleCount(10)
+                  }}
+                  className="medium-home-tab"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <label className="medium-home-sort-control">
+              <SlidersHorizontal size={15} aria-hidden="true" />
+              <span className="sr-only">Sort feed</span>
+              <select
+                aria-label="Sort feed"
+                value={feedSort}
+                onChange={(event) => {
+                  setFeedSort(event.target.value)
                   setFeedVisibleCount(10)
+                  setFeedEndReached(false)
                 }}
-                className="medium-home-tab"
               >
-                {label}
-              </button>
-            ))}
+                {FEED_SORT_OPTIONS.map(({ value, label }) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
+            </label>
           </div>
         </div>
 
@@ -2456,7 +2680,9 @@ export default function UserDashboardPage() {
                       : item.type === 'tourist_spot'
                         ? getImageUrl(item.featured_image || item.images || item.gallery_images, null)
                         : eventMediaUrl
-                  const postVideoUrl = item.type === 'announcement' ? item.video_url : item.type === 'post' ? item.video_url : eventVideoUrl
+                  const postVideoUrl = ['blog', 'post'].includes(item.type)
+                    ? getPostVideos(item)[0]
+                    : item.type === 'announcement' ? item.video_url : eventVideoUrl
                   const postThumbnailUrl = typeof postImageUrl === 'string'
                     ? postImageUrl
                     : postImageUrl?.url || postImageUrl?.image_url || postImageUrl?.path || postGallery[0]?.url || null
@@ -2690,7 +2916,7 @@ export default function UserDashboardPage() {
                 <div className="mb-3 flex items-center gap-2">
                   <MapPin className="h-4 w-4 text-sky-600" aria-hidden="true" />
                   <h2 className="text-sm font-black text-slate-900">Places to explore</h2>
-                  <Link href="/info/visitor/tourist-spots" className="ml-auto text-[10px] font-bold text-blue-700 hover:underline">See all</Link>
+                  <Link href="/info/visitor/tourist-spots" className="ml-auto shrink-0 whitespace-nowrap text-[10px] font-bold text-blue-700 hover:underline">See all</Link>
                 </div>
                 <div className="space-y-2.5">
                   {suggestions.suggestedPost && (

@@ -12,7 +12,7 @@ import { getStoredSession } from '@/lib/authCookies'
 
 export function AdminLoadingScreen({ label = 'Loading admin console…' }) {
   return (
-    <div className="min-h-screen bg-gray-50" role="status" aria-busy="true">
+    <div className="min-h-screen w-full min-w-0 bg-gray-50" role="status" aria-busy="true">
       <span className="sr-only">{label}</span>
       <aside className="fixed inset-y-0 left-0 hidden w-[var(--admin-sidebar-width)] border-r border-slate-200 bg-white p-5 lg:block" aria-hidden="true">
         <div className="flex items-center gap-3 border-b border-slate-100 pb-5">
@@ -31,7 +31,7 @@ export function AdminLoadingScreen({ label = 'Loading admin console…' }) {
           ))}
         </div>
       </aside>
-      <main className="mx-auto min-h-screen max-w-7xl px-4 py-6 sm:px-6 lg:ml-[var(--admin-sidebar-width)] lg:px-8" aria-hidden="true">
+      <main style={{ marginLeft: 'var(--admin-sidebar-width)' }} className="admin-page admin-skeleton-page" aria-hidden="true">
         <header className="mb-6 rounded-2xl border border-slate-200 bg-white p-5 sm:p-7">
           <div className="h-3 w-28 animate-pulse rounded-full bg-slate-100" />
           <div className="mt-4 h-7 w-2/3 max-w-md animate-pulse rounded-lg bg-slate-200" />
@@ -43,11 +43,11 @@ export function AdminLoadingScreen({ label = 'Loading admin console…' }) {
             ))}
           </div>
         </header>
-        <section className="grid gap-4 xl:grid-cols-[minmax(0,1.4fr)_minmax(260px,0.8fr)]">
-          <div className="space-y-4">
+        <section className="grid min-w-0 gap-4 xl:grid-cols-[minmax(0,1.4fr)_minmax(260px,0.8fr)]">
+          <div className="min-w-0 space-y-4">
             <div className="h-14 animate-pulse rounded-2xl border border-slate-200 bg-white" />
             {[0, 1, 2].map((item) => (
-              <article key={item} className="rounded-2xl border border-slate-200 bg-white p-5">
+              <article key={item} className="min-w-0 max-w-full overflow-hidden rounded-2xl border border-slate-200 bg-white p-5">
                 <div className="flex items-center gap-3">
                   <div className="h-10 w-10 animate-pulse rounded-full bg-slate-200" />
                   <div className="flex-1 space-y-2">
@@ -62,7 +62,7 @@ export function AdminLoadingScreen({ label = 'Loading admin console…' }) {
               </article>
             ))}
           </div>
-          <aside className="hidden space-y-4 xl:block">
+          <aside className="hidden min-w-0 space-y-4 xl:block">
             {[0, 1].map((item) => (
               <div key={item} className="rounded-2xl border border-slate-200 bg-white p-5">
                 <div className="h-4 w-32 animate-pulse rounded-full bg-slate-200" />

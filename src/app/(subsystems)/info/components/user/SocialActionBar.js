@@ -1,12 +1,12 @@
 'use client'
 
-import { Bookmark, MessageCircle } from 'lucide-react'
+import { Bookmark, MessageCircle, Repeat2 } from 'lucide-react'
 import Reactions from './Reactions'
 import ShareRepost from './ShareRepost'
 import PostActionMenu from './PostActionMenu'
 import { useUserSession } from '@/lib/useUserSession'
 
-export default function SocialActionBar({ contentType, contentId, userId, commentCount = 0, onToggleComments, isSaved = false, onToggleSave, onRepost, originalPost = null, repostContentType, repostContentId, heartOnly = false, compactFeed = false, postOptions = null, postActionMenuProps = {}, shareUrl, showOverflowMenu = true }) {
+export default function SocialActionBar({ contentType, contentId, userId, commentCount = 0, onToggleComments, isSaved = false, onToggleSave, onRepost, originalPost = null, repostContentType, repostContentId, heartOnly = false, compactFeed = false, profileStyle = false, postOptions = null, postActionMenuProps = {}, shareUrl, showOverflowMenu = true }) {
   const { session } = useUserSession()
   const suspendedLimitedAccess = session?.suspended_limited_access === true
   const reportTableByType = {
@@ -54,6 +54,84 @@ export default function SocialActionBar({ contentType, contentId, userId, commen
       console.error('Content link copy failed:', error)
       window.alert('Unable to copy the content link.')
     }
+  }
+
+  if (profileStyle) {
+    return (
+      <div className="profile-action-bar flex min-w-0 items-center gap-2">
+        <div className="profile-action-buttons grid min-w-0 flex-1 grid-cols-4 divide-x divide-slate-200 rounded-xl border border-slate-200 bg-white p-1">
+          <div className="min-w-0">
+            <Reactions contentType={contentType} contentId={contentId} userId={userId} simpleHeart />
+          </div>
+          <button
+            type="button"
+            onClick={onToggleComments}
+            className="inline-flex h-full min-h-10 min-w-0 items-center justify-center gap-2 rounded-xl text-sm font-semibold text-slate-600 transition hover:bg-sky-50 hover:text-sky-700"
+            aria-label={`Comment, ${commentCount} comments`}
+          >
+            <MessageCircle className="h-4 w-4" aria-hidden="true" />
+            <span className="profile-action-label">Comment</span>
+          </button>
+          {!suspendedLimitedAccess ? (
+            <ShareRepost
+              contentType={repostContentType ?? contentType}
+              contentId={repostContentId ?? contentId}
+              userId={userId}
+              onRepost={onRepost}
+              originalPost={originalPost}
+              fullWidth
+              buttonClassName="profile-repost-action h-full min-h-10 rounded-xl text-sm hover:bg-sky-50 hover:text-sky-700"
+            />
+          ) : (
+            <button
+              type="button"
+              disabled
+              aria-label="Reposting is unavailable for this account"
+              className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl text-sm font-semibold text-slate-400"
+            >
+              <Repeat2 className="h-4 w-4" aria-hidden="true" />
+              <span className="profile-action-label">Repost</span>
+            </button>
+          )}
+          {!suspendedLimitedAccess ? (
+            <button
+              type="button"
+              onClick={onToggleSave}
+              title={isSaved ? 'Remove from saved items' : 'Save post'}
+              aria-label={isSaved ? 'Remove from saved items' : 'Save post'}
+              aria-pressed={isSaved}
+              className={`inline-flex h-full min-h-10 min-w-0 items-center justify-center gap-2 rounded-xl text-sm font-semibold transition hover:bg-sky-50 ${
+                isSaved ? 'text-emerald-600' : 'text-slate-600 hover:text-sky-700'
+              }`}
+            >
+              <Bookmark className={`h-4 w-4 ${isSaved ? 'fill-current' : ''}`} aria-hidden="true" />
+              <span className="profile-action-label">{isSaved ? 'Saved' : 'Save'}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled
+              aria-label="Saving is unavailable for this account"
+              className="inline-flex min-h-10 items-center justify-center gap-2 rounded-xl text-sm font-semibold text-slate-400"
+            >
+              <Bookmark className="h-4 w-4" aria-hidden="true" />
+              <span className="profile-action-label">Save</span>
+            </button>
+          )}
+        </div>
+        {showOverflowMenu && (postOptions || (
+          <PostActionMenu
+            {...resolvedMenuProps}
+            contentType={contentType}
+            contentId={contentId}
+            userId={userId}
+            contentTitle={originalPost?.title}
+            shareUrl={shareUrl}
+            onCopyLink={resolvedMenuProps.onCopyLink || copyContentLink}
+          />
+        ))}
+      </div>
+    )
   }
 
   return (

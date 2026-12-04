@@ -11,6 +11,7 @@ import { notifyAdministrators, notifyModerators, notifyTourismOfficers } from '@
 import { publicErrorMessage } from '@/lib/publicError'
 import { isValidUuid } from '@/lib/uuid'
 import { isValidRating } from '@/lib/ratings.mjs'
+import { processSocialPostModeration } from '@/lib/socialPostModerationService.mjs'
 
 export async function POST(request) {
   try {
@@ -36,11 +37,94 @@ export async function POST(request) {
 
     const adminSupabase = createClient(supabaseUrl, serviceRoleKey)
 
-    if (shareType === 'forum' || shareType === 'event') {
+    if (shareType === 'community_post' || shareType === 'forum' || shareType === 'event') {
       const restriction = await getActivePublishingRestriction(adminSupabase, userId)
       if (restriction) {
         return NextResponse.json({ success: false, message: 'Your account is currently restricted from publishing content.' }, { status: 403 })
       }
+    }
+
+    if (shareType === 'community_post') {
+      const isModerator = ['admin', 'administrator', 'moderator'].includes(
+        String(session.role || '').trim().toLowerCase()
+      )
+      const title = String(body.communityPostForm?.title || '').trim()
+      const content = String(body.communityPostForm?.content || '').trim()
+      const visibility = body.communityPostForm?.visibility || 'public'
+
+      if (!title || !content) {
+        return NextResponse.json({ success: false, message: 'Please add a post title and message.' }, { status: 400 })
+      }
+      if (title.length > 180 || content.length > 10000) {
+        return NextResponse.json({ success: false, message: 'The post title or message exceeds the allowed length.' }, { status: 400 })
+      }
+      if (!['public', 'followers', 'private'].includes(visibility)) {
+        return NextResponse.json({ success: false, message: 'Choose a valid post visibility.' }, { status: 400 })
+      }
+
+      const requestedStatus = isModerator ? 'published' : 'pending'
+      const { data, error } = await adminSupabase
+        .from('info_user_posts')
+        .insert({ user_id: userId, title, content, status: requestedStatus, visibility })
+        .select('id, status')
+        .single()
+
+      if (error) {
+        return NextResponse.json({ success: false, message: publicErrorMessage(error, 'Unable to submit your community post.') }, { status: 500 })
+      }
+
+      let submission = data
+      let moderationReason = ''
+      if (!isModerator) {
+        try {
+          const moderation = await processSocialPostModeration(adminSupabase, {
+            table: 'info_user_posts',
+            id: data.id,
+            userId,
+            title,
+            content,
+          })
+          submission = { ...data, status: moderation.status }
+          moderationReason = moderation.reason || ''
+        } catch (moderationError) {
+          console.error('Community post moderation failed; leaving the post pending:', moderationError)
+          moderationReason = 'Automated review could not be completed; your post remains pending moderator review.'
+        }
+      }
+
+      const profanityHeld = submission.status === 'flagged'
+      const published = submission.status === 'published'
+      if (published) {
+        await notifyFollowers(adminSupabase, {
+          authorId: userId,
+          type: 'post',
+          link: `/info/user/posts/${data.id}`,
+          postId: data.id,
+          title: 'New post from someone you follow',
+          actionText: 'published a new post',
+          subject: title,
+          visibility,
+        })
+      } else if (!profanityHeld && !isModerator) {
+        await notifyModerators(adminSupabase, {
+          actorId: userId,
+          title: 'Community post awaiting approval',
+          message: `A community post needs review: ${title}${moderationReason ? ` — ${moderationReason}` : ''}`,
+          type: 'warning',
+          link: '/info/admin/post-moderation',
+        })
+      }
+
+      return NextResponse.json({
+        success: true,
+        id: data.id,
+        status: submission.status,
+        pendingApproval: !published,
+        message: profanityHeld
+          ? 'Your post was automatically hidden and sent to moderators for review because it matched a configured profanity filter.'
+          : published ? undefined : moderationReason || undefined,
+        destination: '/info/user/dashboard',
+      }, { headers: { 'Cache-Control': 'private, no-store' } })
     }
 
     if (shareType === 'forum') {
@@ -70,7 +154,7 @@ export async function POST(request) {
       let { data, error } = await adminSupabase
         .from('forum_threads')
         .insert(extendedPayload)
-        .select('id')
+        .select('id, status')
         .single()
 
       const optionalColumnMissing = error && (
@@ -93,7 +177,7 @@ export async function POST(request) {
             status: isModerator ? 'published' : 'pending',
             created_by: userId,
           })
-          .select('id')
+          .select('id, status')
           .single()
         data = fallback.data
         error = fallback.error
@@ -103,7 +187,32 @@ export async function POST(request) {
         return NextResponse.json({ success: false, message: publicErrorMessage(error, 'Unable to create forum discussion.') }, { status: 500 })
       }
 
-      if (isModerator) {
+      let submission = data
+      let moderationReason = ''
+      if (!isModerator) {
+        const videos = attachments.filter((url) => /\.(mp4|mov|webm)(?:[?#]|$)/i.test(String(url)))
+        const images = attachments.filter((url) => !videos.includes(url))
+        try {
+          const moderation = await processSocialPostModeration(adminSupabase, {
+            table: 'forum_threads',
+            id: data.id,
+            userId,
+            title,
+            content,
+            images,
+            videos,
+          })
+          submission = { ...data, status: moderation.status }
+          moderationReason = moderation.reason || ''
+        } catch (moderationError) {
+          console.error('Forum topic moderation failed; leaving the topic pending:', moderationError)
+          moderationReason = 'Automated review could not be completed; your discussion remains pending moderator review.'
+        }
+      }
+
+      const profanityHeld = submission.status === 'archived'
+      const published = submission.status === 'published'
+      if (published) {
         await notifyFollowers(adminSupabase, {
           authorId: userId,
           type: 'forum',
@@ -113,11 +222,11 @@ export async function POST(request) {
           actionText: 'started a new discussion',
           subject: title,
         })
-      } else {
+      } else if (!profanityHeld && !isModerator) {
         await notifyModerators(adminSupabase, {
           actorId: userId,
           title: 'Forum discussion awaiting approval',
-          message: `A forum discussion needs review: ${title}`,
+          message: `A forum discussion needs review: ${title}${moderationReason ? ` — ${moderationReason}` : ''}`,
           type: 'warning',
           link: '/info/admin/moderation',
         })
@@ -126,7 +235,11 @@ export async function POST(request) {
       return NextResponse.json({
         success: true,
         id: data?.id,
-        status: isModerator ? 'published' : 'pending',
+        status: submission?.status || (isModerator ? 'published' : 'pending'),
+        pendingApproval: !published,
+        message: profanityHeld
+          ? 'Your discussion was automatically hidden and sent to moderators for review because it matched a configured profanity filter.'
+          : published ? undefined : moderationReason || undefined,
         destination: '/info/user/dashboard',
         warning,
       })

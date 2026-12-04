@@ -1,7 +1,10 @@
 import { createClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
 import { getServerSession } from '@/lib/serverAuth'
+import { canDiscoverPerson, canViewDiscoveryProfile, matchesPeopleFollowingFilter, toPublicDiscoveryPerson } from '@/lib/discoveryPrivacy.mjs'
 import { normalizedOverlap, normalizePopularity, normalizeRecency, haversineDistanceKm, normalizeDistance, scoreStory, scorePlace, scoreEvent } from '@/lib/personalizedRecommendationScoring.mjs'
+import { isDiscoveryFilterSupported, isDiscoverySortSupported, matchesDiscoveryCategory } from '@/lib/discoveryFilters.mjs'
+import { fetchAllDiscoveryRows, fetchDiscoveryRowsForIds, splitIntoBatches } from '@/lib/discoveryQuery.mjs'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -37,14 +40,31 @@ export async function GET(request) {
   const freeOnly = params.get('free') === '1'
   const followingOnly = params.get('following') === '1'
   const savedOnly = params.get('saved') === '1'
-  const page = Math.max(1, Number.parseInt(params.get('page') || '1', 10) || 1)
+  const requestedPage = Math.max(1, Number.parseInt(params.get('page') || '1', 10) || 1)
   const pageSize = Math.min(50, Math.max(1, Number.parseInt(params.get('pageSize') || '20', 10) || 20))
 
   if (!['all', 'people', 'spots', 'events', 'blogs', 'threads'].includes(type)) {
     return respond({ success: false, message: 'Invalid discovery type.' }, 400)
   }
-  if (!['relevance', 'recent', 'popular', 'liked', 'commented', 'viewed', 'rated', 'reviewed', 'distance', 'mutual', 'most_followed', 'active', 'joined'].includes(sort)) {
+  if (!isDiscoverySortSupported(type, sort)) {
     return respond({ success: false, message: 'Invalid discovery sort.' }, 400)
+  }
+  if (!['all', 'today', 'week', 'month'].includes(dateRange)) {
+    return respond({ success: false, message: 'Invalid discovery date range.' }, 400)
+  }
+  const requestedFilters = [
+    ['category', categories.length > 0],
+    ['date', dateRange !== 'all'],
+    ['free', freeOnly],
+    ['following', followingOnly],
+    ['location', Boolean(location)],
+    ['saved', savedOnly],
+  ]
+  const unsupportedFilter = requestedFilters.find(([filter, requested]) =>
+    requested && !isDiscoveryFilterSupported(type, filter)
+  )
+  if (unsupportedFilter) {
+    return respond({ success: false, message: `The ${unsupportedFilter[0]} filter is unavailable for ${type}.` }, 400)
   }
 
   const db = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } })
@@ -68,11 +88,45 @@ export async function GET(request) {
         ? db.from('info_users').select('city').eq('id', userId).maybeSingle()
         : { data: null, error: null },
     ])
+    const relationshipError = [
+      preferenceResult.error,
+      followResult.error,
+      favoriteResult.error,
+      blockResult.error,
+      viewerResult.error,
+    ].find(Boolean)
+    if (relationshipError) throw relationshipError
 
     const preferred = (preferenceResult.data?.preferred_categories || []).map((value) => String(value).trim()).filter(Boolean)
     const followedIds = new Set((followResult.data || []).filter((row) => row.follower_id === userId).map((row) => row.following_id))
     const blockedIds = new Set((blockResult.data || []).flatMap((row) => [row.blocker_id, row.blocked_id]).filter((id) => id && id !== userId))
     const savedIds = new Set((favoriteResult.data || []).map((item) => `${item.item_type}:${item.item_id}`))
+    const profileCache = new Map()
+    const loadProfiles = async (userIds) => {
+      const missingIds = [...new Set(userIds.filter(Boolean))].filter((id) => !profileCache.has(id))
+      if (!missingIds.length) return profileCache
+      const profileBatches = await Promise.all(splitIntoBatches(missingIds).map(async (batch) => {
+        const { data, error } = await db
+          .from('profiles')
+          .select('user_id,is_public,privacy_level,privacy_preferences')
+          .in('user_id', batch)
+        if (error) throw error
+        return data || []
+      }))
+      const profilesById = new Map(profileBatches.flat().map((profile) => [profile.user_id, profile]))
+      missingIds.forEach((id) => profileCache.set(id, profilesById.get(id) || null))
+      return profileCache
+    }
+    const visibleAuthorRows = async (rows) => {
+      await loadProfiles(rows.map((item) => item.created_by))
+      return rows.filter((item) => canViewDiscoveryProfile(
+        profileCache.get(item.created_by),
+        item.created_by,
+        userId,
+        followedIds,
+        blockedIds
+      ))
+    }
 
     let people = []
     let spots = []
@@ -81,34 +135,68 @@ export async function GET(request) {
     let threads = []
 
     if (type === 'all' || type === 'people') {
-      let queryBuilder = db
-        .from('info_users')
-        .select('id,full_name,profile_image_url,bio,city,country,status,user_type,created_at,last_login')
-        .eq('status', 'active')
-        .neq('id', userId || '')
-        .limit(300)
-      const { data } = await queryBuilder
+      const buildPeopleQuery = () => {
+        let query = db
+          .from('info_users')
+          .select('id,full_name,profile_image_url,bio,city,country,status,user_type,created_at,last_login')
+          .eq('status', 'active')
+        if (userId) query = query.neq('id', userId)
+        return query
+      }
+      const data = followingOnly
+        ? await fetchDiscoveryRowsForIds([...followedIds], (batch) => buildPeopleQuery()
+          .in('id', batch)
+          .order('id', { ascending: true }))
+        : await fetchAllDiscoveryRows(() => buildPeopleQuery().order('id', { ascending: true }))
       const candidates = (data || []).filter((person) =>
         !blockedIds.has(person.id)
-        && !followedIds.has(person.id)
+        && matchesPeopleFollowingFilter(person.id, followingOnly, followedIds)
         && !['admin', 'administrator', 'moderator', 'tourism_officer'].includes(String(person.user_type || '').toLowerCase())
         && matchesText(person, ['full_name', 'bio', 'city', 'country'], q)
       )
-      const ids = candidates.map((person) => person.id)
-      const [preferences, followerRows, mutualRows] = await Promise.all([
-        ids.length ? db.from('user_feed_preferences').select('user_id,preferred_categories').in('user_id', ids) : { data: [] },
-        ids.length ? db.from('user_follows').select('following_id').in('following_id', ids) : { data: [] },
-        ids.length && followedIds.size ? db.from('user_follows').select('following_id').in('following_id', ids).in('follower_id', [...followedIds]) : { data: [] },
+      await loadProfiles(candidates.map((person) => person.id))
+      const visibleCandidates = candidates.filter((person) => canDiscoverPerson(
+        profileCache.get(person.id),
+        person.id,
+        userId,
+        followedIds,
+        blockedIds
+      ))
+      const ids = visibleCandidates.map((person) => person.id)
+      const followedIdBatches = splitIntoBatches([...followedIds])
+      const [preferenceRows, followerRows, mutualRows] = await Promise.all([
+        fetchDiscoveryRowsForIds(ids, (batch) => db.from('user_feed_preferences')
+          .select('user_id,preferred_categories')
+          .in('user_id', batch)
+          .order('user_id', { ascending: true })),
+        fetchDiscoveryRowsForIds(ids, (batch) => db.from('user_follows')
+          .select('following_id,follower_id')
+          .in('following_id', batch)
+          .order('following_id', { ascending: true })
+          .order('follower_id', { ascending: true })),
+        ids.length && followedIdBatches.length
+          ? Promise.all(splitIntoBatches(ids).flatMap((idsBatch) =>
+            followedIdBatches.map((followedBatch) => fetchAllDiscoveryRows(() => db
+              .from('user_follows')
+              .select('following_id,follower_id')
+              .in('following_id', idsBatch)
+              .in('follower_id', followedBatch)
+              .order('following_id', { ascending: true })
+              .order('follower_id', { ascending: true }))
+            ))
+          ).then((batches) => batches.flat())
+          : Promise.resolve([]),
       ])
-      const interestMap = new Map((preferences.data || []).map((row) => [row.user_id, row.preferred_categories || []]))
+      const interestMap = new Map(preferenceRows.map((row) => [row.user_id, row.preferred_categories || []]))
       const followerCounts = new Map()
-      for (const row of followerRows.data || []) followerCounts.set(row.following_id, (followerCounts.get(row.following_id) || 0) + 1)
+      for (const row of followerRows) followerCounts.set(row.following_id, (followerCounts.get(row.following_id) || 0) + 1)
       const mutualCounts = new Map()
-      for (const row of mutualRows.data || []) mutualCounts.set(row.following_id, (mutualCounts.get(row.following_id) || 0) + 1)
-      const maxFollowers = Math.max(1, ...followerCounts.values())
-      people = candidates.map((person) => {
+      for (const row of mutualRows) mutualCounts.set(row.following_id, (mutualCounts.get(row.following_id) || 0) + 1)
+      const maxFollowers = [...followerCounts.values()].reduce((max, count) => Math.max(max, count), 1)
+      const maxMutuals = [...mutualCounts.values()].reduce((max, count) => Math.max(max, count), 1)
+      people = visibleCandidates.map((person) => {
         const interest = normalizedOverlap(preferred, interestMap.get(person.id) || [])
-        const mutual = normalizePopularity(mutualCounts.get(person.id) || 0, Math.max(1, ...mutualCounts.values()))
+        const mutual = normalizePopularity(mutualCounts.get(person.id) || 0, maxMutuals)
         const activity = normalizeRecency(person.last_login, now, 14)
         const popularity = normalizePopularity(followerCounts.get(person.id) || 0, maxFollowers)
         return { ...person, follower_count: followerCounts.get(person.id) || 0, recommendationScore: interest * 0.30 + mutual * 0.25 + activity * 0.25 + popularity * 0.20, mutualCount: mutualCounts.get(person.id) || 0 }
@@ -120,20 +208,39 @@ export async function GET(request) {
       else if (sort === 'active') people.sort((a, b) => new Date(b.last_login || 0) - new Date(a.last_login || 0))
       else if (sort === 'joined') people.sort((a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0))
       else people.sort((a, b) => b.recommendationScore - a.recommendationScore)
+      people = people.map(toPublicDiscoveryPerson)
     }
 
     if (type === 'all' || type === 'blogs') {
-      let builder = db
+      const data = await fetchAllDiscoveryRows(() => db
         .from('info_blogs')
-        .select('id,title,excerpt,category,tags,featured_image,published_at,created_at,views,likes,comments_count,created_by,status,approval_status')
+        .select('id,title,excerpt,content,category,tags,featured_image,published_at,created_at,views,likes,comments_count,created_by,status,approval_status')
         .eq('status', 'published')
         .eq('approval_status', 'approved')
-        .order('published_at', { ascending: false })
-        .limit(300)
-      const { data } = await builder
-      blogs = (data || []).filter((story) => {
-        if (!matchesText(story, ['title', 'excerpt', 'category'], q)) return false
-        if (categories.length && !categories.some((category) => String(story.category || '').toLowerCase() === category.toLowerCase() || (story.tags || []).some((tag) => String(tag).toLowerCase() === category.toLowerCase()))) return false
+        .or(`published_at.is.null,published_at.lte.${new Date().toISOString()}`)
+        .order('published_at', { ascending: false, nullsFirst: false })
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false }))
+      let visibleStories = await visibleAuthorRows(data)
+      if (location && visibleStories.length) {
+        const authorIds = [...new Set(visibleStories.map((story) => story.created_by).filter(Boolean))]
+        const { data: authorLocations, error: locationError } = authorIds.length
+          ? await db.from('info_users').select('id,city,country').in('id', authorIds)
+          : { data: [], error: null }
+        if (locationError) throw locationError
+        const locationByAuthor = new Map((authorLocations || []).map((author) => [
+          author.id,
+          `${author.city || ''} ${author.country || ''}`.toLowerCase(),
+        ]))
+        visibleStories = visibleStories.filter((story) =>
+          (locationByAuthor.get(story.created_by) || '').includes(location.toLowerCase())
+        )
+      }
+      blogs = visibleStories.filter((story) => {
+        if (!matchesText(story, ['title', 'excerpt', 'content', 'category'], q)) return false
+        if (categories.length && !categories.some((category) =>
+          matchesDiscoveryCategory(story.category, category)
+          || (story.tags || []).some((tag) => matchesDiscoveryCategory(tag, category)))) return false
         if (savedOnly && !savedIds.has(`blog:${story.id}`)) return false
         if (followingOnly && !followedIds.has(story.created_by)) return false
         return true
@@ -151,18 +258,21 @@ export async function GET(request) {
       else if (sort === 'viewed') blogs.sort((a, b) => (b.views || 0) - (a.views || 0))
       else if (sort === 'popular') blogs.sort((a, b) => ((b.likes || 0) + (b.comments_count || 0) + (b.views || 0)) - ((a.likes || 0) + (a.comments_count || 0) + (a.views || 0)))
       else blogs.sort((a, b) => b.recommendationScore - a.recommendationScore)
+      blogs = blogs.map(({ content, ...story }) => story)
     }
 
     if (type === 'all' || type === 'spots') {
       const { data } = await db
         .from('info_tourist_spots')
-        .select('id,name,description,category,location,barangay,latitude,longitude,rating,review_count,visit_count,tags,entry_fee,featured_image,status,created_at')
+        .select('id,name,description,category,location,barangay,latitude,longitude,rating,review_count,visit_count,tags,entry_fee,featured_image,status,created_at,created_by')
         .eq('status', 'active')
         .limit(300)
-      spots = (data || []).filter((place) => {
+      const visibleSpots = await visibleAuthorRows(data || [])
+      spots = visibleSpots.filter((place) => {
         if (!matchesText(place, ['name', 'description', 'category', 'location', 'barangay'], q)) return false
         if (categories.length && !categories.some((category) => String(place.category || '').toLowerCase() === category.toLowerCase() || (place.tags || []).some((tag) => String(tag).toLowerCase() === category.toLowerCase()))) return false
         if (location && !`${place.location || ''} ${place.barangay || ''}`.toLowerCase().includes(location.toLowerCase())) return false
+        if (followingOnly && !followedIds.has(place.created_by)) return false
         if (savedOnly && !savedIds.has(`spot:${place.id}`)) return false
         return true
       }).map((place) => {
@@ -186,13 +296,14 @@ export async function GET(request) {
     if (type === 'all' || type === 'events') {
       const { data } = await db
         .from('info_events')
-        .select('id,title,description,category,location,venue,latitude,longitude,start_date,end_date,start_time,featured_image,current_attendees,is_free,ticket_price,status,approval_status,created_at')
+        .select('id,title,description,category,location,venue,latitude,longitude,start_date,end_date,start_time,featured_image,current_attendees,is_free,ticket_price,status,approval_status,created_at,created_by')
         .eq('status', 'published')
         .eq('approval_status', 'approved')
         .limit(300)
+      const visibleEvents = await visibleAuthorRows(data || [])
       const today = new Date()
       today.setHours(0, 0, 0, 0)
-      events = (data || []).filter((event) => {
+      events = visibleEvents.filter((event) => {
         const end = event.end_date ? new Date(`${event.end_date}T23:59:59`) : new Date(`${event.start_date}T23:59:59`)
         if (end < today) return false
         if (!matchesText(event, ['title', 'description', 'category', 'location', 'venue'], q)) return false
@@ -237,7 +348,8 @@ export async function GET(request) {
         .in('status', ['published', 'closed'])
         .limit(300)
       const { data } = await builder
-      threads = (data || []).filter((thread) =>
+      const visibleThreads = await visibleAuthorRows(data || [])
+      threads = visibleThreads.filter((thread) =>
         matchesText(thread, ['title', 'content'], q)
         && (!followingOnly || followedIds.has(thread.created_by))
         && (!savedOnly || savedIds.has(`forum:${thread.id}`))
@@ -253,22 +365,30 @@ export async function GET(request) {
       ...blogs.map((item) => ({ type: 'blogs', id: item.id, item })),
       ...threads.map((item) => ({ type: 'threads', id: item.id, item })),
     ]
+    const pages = Math.ceil(combined.length / pageSize)
+    const page = Math.min(requestedPage, Math.max(1, pages))
     const start = (page - 1) * pageSize
     const paged = combined.slice(start, start + pageSize)
+    const pageBlogs = type === 'blogs'
+      ? paged.filter((item) => item.type === 'blogs').map((item) => item.item)
+      : blogs
 
     return respond({
       success: true,
       people,
       spots,
       events,
-      blogs,
+      blogs: pageBlogs,
       threads,
       combined: paged,
       count: combined.length,
-      pagination: { page, pageSize, pages: Math.ceil(combined.length / pageSize) },
+      pagination: { page, pageSize, pages },
     })
   } catch (error) {
-    console.error('Discovery filtering failed:', error)
+    const errorMessage = error && typeof error === 'object' && 'message' in error
+      ? String(error.message)
+      : String(error)
+    console.error('Discovery filtering failed:', errorMessage)
     return respond({ success: false, message: 'Unable to load filtered recommendations.' }, 500)
   }
 }

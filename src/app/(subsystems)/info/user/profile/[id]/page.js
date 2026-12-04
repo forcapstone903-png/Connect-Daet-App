@@ -13,6 +13,7 @@ import {
   Flag,
   MessageCircle,
   MessageSquareText,
+  Mail,
   MapPin,
   MoreHorizontal,
   ShieldCheck,
@@ -20,15 +21,18 @@ import {
   ShieldOff,
   Sparkles,
   Star,
+  Trophy,
   UserPlus,
   Users,
 } from "lucide-react";
 import ProfileFeedActions from "@/app/(subsystems)/info/components/user/ProfileFeedActions";
 import PostMediaGallery from "@/app/(subsystems)/info/components/user/PostMediaGallery";
+import ProfilePhotos from "@/app/(subsystems)/info/components/user/ProfilePhotos";
 import QuoteRepostCard from "@/app/(subsystems)/info/components/user/QuoteRepostCard";
 import { getPostImages, getPostVideos } from "@/lib/postMedia";
 import { filterProfilePosts, getProfileContentTabs } from "@/lib/profileContent";
 import { getPostPreview } from "@/lib/postContent";
+import { getLevelFromPoints } from "@/lib/gamification";
 import UserTopHeader from "@/app/(subsystems)/info/components/user/UserTopHeader";
 import { SectionLoading } from "@/app/(subsystems)/info/components/user/UserSectionHeader";
 import {
@@ -219,7 +223,6 @@ export default function PublicProfilePage() {
   const [profileTab, setProfileTab] = useState("Overview");
   const [followerCount, setFollowerCount] = useState(0);
   const [followingCount, setFollowingCount] = useState(0);
-  const [friendsCount, setFriendsCount] = useState(0);
   const [viewerId, setViewerId] = useState(null);
   const [isFollowing, setIsFollowing] = useState(false);
   const [isFollowedBy, setIsFollowedBy] = useState(false);
@@ -276,7 +279,6 @@ export default function PublicProfilePage() {
       setFollowingCount(
         profileResult.following_count ?? profileResult.following?.length ?? 0,
       );
-      setFriendsCount(profileResult.friends_count ?? profileResult.friends?.length ?? 0);
       setPosts(buildPostList(content));
     };
 
@@ -420,7 +422,6 @@ export default function PublicProfilePage() {
       setFollowRequestPending(Boolean(result.follow_request_pending));
       setFollowerCount(result.followers_count ?? 0);
       setFollowingCount(result.following_count ?? 0);
-      setFriendsCount(result.friends_count ?? friendsCount);
       invalidateCachePrefix("profile:user:");
       if (viewerId) invalidateCachePrefix(`feed:user:${viewerId}`);
       if (!removingFollowOrRequest && result.is_following && typeof window !== "undefined") {
@@ -614,8 +615,20 @@ export default function PublicProfilePage() {
   const isOwnProfile = viewerId === profile.id;
   const displayName = profile.full_name || "Community member";
   const firstName = displayName.split(" ")[0];
+  const canViewProfileContent = !profile.is_private || isFollowing || isOwnProfile;
   const visiblePosts = filterProfilePosts(posts, profileTab);
   const profileTabs = getProfileContentTabs(posts);
+  const sharedProfileImages = posts.flatMap(getPostImages);
+  const rewardPoints = Math.max(0, Number(profile.points) || 0);
+  const rewardLevel = getLevelFromPoints(rewardPoints);
+  const levelThresholds = [0, 120, 350, 800, 1500, 2500];
+  const nextLevelThreshold = levelThresholds[rewardLevel];
+  const currentLevelThreshold = levelThresholds[rewardLevel - 1] || 0;
+  const rewardProgress = nextLevelThreshold === undefined
+    ? 100
+    : Math.min(100, Math.max(0, Math.round(
+      ((rewardPoints - currentLevelThreshold) / (nextLevelThreshold - currentLevelThreshold)) * 100,
+    )));
 
   return (
     <main className="tourism-shell usr-section-page usr-profile min-h-screen w-full overflow-x-clip text-slate-900">
@@ -642,7 +655,7 @@ export default function PublicProfilePage() {
                 alt={`${displayName} cover`}
                 className="profile-cover-image"
               />
-            ) : null}
+            ) : <div className="profile-cover-scene" role="img" aria-label="Blue coastal scenery inspired by Daet, Camarines Norte" />}
             <div className="absolute inset-0 z-10 bg-gradient-to-t from-slate-950/45 via-slate-950/10 to-transparent" />
           </div>
 
@@ -675,6 +688,7 @@ export default function PublicProfilePage() {
                       Level {profile.level || 1} · {profile.points || 0} points
                     </span>
                   </p>
+                  {profile.bio ? <p className="profile-header-bio">{profile.bio}</p> : null}
                   <p className="mt-1 text-xs font-semibold text-slate-400">
                     {formatMemberSince(profile.created_at)}
                   </p>
@@ -684,8 +698,8 @@ export default function PublicProfilePage() {
               <div className="relative flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
                 {isOwnProfile ? (
                   <>
-                    <Link href="/info/user/profile" className="usr-section-secondary">
-                      View my profile
+                    <Link href="/info/user/blogs/new" className="usr-section-secondary">
+                      Create Post
                     </Link>
                     <Link href="/info/user/profile/edit" className="usr-section-primary">
                       Edit profile
@@ -792,7 +806,7 @@ export default function PublicProfilePage() {
 
           </div>
 
-          <div className="profile-stat-strip grid grid-cols-2 border-b border-slate-200 text-center sm:grid-cols-4">
+          <div className="profile-stat-strip grid grid-cols-3 border-b border-slate-200 text-center">
             <div className="border-r border-slate-200 px-2 py-3">
               <p className="text-xl font-black text-slate-900">{posts.length}</p>
               <p className="usr-stat-label mt-0.5">Posts</p>
@@ -805,13 +819,6 @@ export default function PublicProfilePage() {
               <p className="usr-stat-label mt-0.5">Followers</p>
             </Link>
             <Link
-              href={`/info/user/profile/connections?user=${profile.id}&tab=friends`}
-              className="border-r border-slate-200 px-2 py-3 transition hover:bg-sky-50"
-            >
-              <p className="text-xl font-black text-slate-900">{friendsCount}</p>
-              <p className="usr-stat-label mt-0.5">Friends</p>
-            </Link>
-            <Link
               href={`/info/user/profile/connections?user=${profile.id}&tab=following`}
               className="px-2 py-3 transition hover:bg-sky-50"
             >
@@ -820,7 +827,25 @@ export default function PublicProfilePage() {
             </Link>
           </div>
 
+          <div className="px-3 pt-3 sm:px-5">
+            <div className="profile-tabs profile-tabs-header" role="tablist" aria-label="Profile content">
+              {profileTabs.map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  role="tab"
+                  aria-selected={profileTab === tab}
+                  onClick={() => setProfileTab(tab)}
+                  className="profile-tab"
+                >
+                  {tab}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="profile-content-layout px-3 py-4 sm:px-5 sm:py-5">
+            {profileTab !== "Photos" && (
             <aside className="profile-content-sidebar">
 
         {isBlocked ? (
@@ -867,10 +892,12 @@ export default function PublicProfilePage() {
                   <MapPin className="h-4 w-4 text-slate-400" />
                   <span>{location}</span>
                 </div>
-                <div className="flex items-center gap-2">
-                  <Users className="h-4 w-4 text-slate-400" />
-                  <span>{followerCount} followers</span>
+              {profile.email ? (
+                <div className="flex min-w-0 items-center gap-2">
+                  <Mail className="h-4 w-4 shrink-0 text-slate-400" />
+                  <span className="break-all">{profile.email}</span>
                 </div>
+              ) : null}
                 <div className="flex items-center gap-2">
                   <Briefcase className="h-4 w-4 text-slate-400" />
                   <span>{profile.points || 0} points</span>
@@ -878,9 +905,138 @@ export default function PublicProfilePage() {
               </div>
             </section>
 
-            </aside>
+            {canViewProfileContent ? (
+            <>
+            <section className="profile-overview-card profile-shared-content-card">
+              <div className="profile-overview-heading">
+              <div>
+                <p className="profile-overview-eyebrow">Community posts</p>
+                <h3>Shared Content</h3>
+              </div>
+              <span className="profile-shared-content-count">{sharedProfileImages.length}</span>
+              </div>
+              {sharedProfileImages.length ? (
+              <PostMediaGallery images={sharedProfileImages} />
+              ) : (
+              <p className="profile-overview-empty">Photos shared in posts will appear here.</p>
+              )}
+            </section>
 
-            <section className="profile-content-main min-w-0 space-y-4">
+            <section className="profile-overview-card profile-rewards-card">
+              <div className="profile-overview-heading">
+              <div>
+                <p className="profile-overview-eyebrow">Community rewards</p>
+                <h3>Rewards & achievements</h3>
+              </div>
+              <Trophy aria-hidden="true" />
+              </div>
+              <div className="profile-reward-stats">
+              <div><strong>{rewardPoints}</strong><span>Points</span></div>
+              <div><strong>Level {rewardLevel}</strong><span>Current level</span></div>
+              <div><strong>{profile.earned_badges?.length || 0}</strong><span>Badges earned</span></div>
+              </div>
+              <div className="profile-level-progress">
+              <div className="profile-level-progress-copy">
+                <span>{nextLevelThreshold === undefined ? "Maximum level reached" : `${Math.max(0, nextLevelThreshold - rewardPoints)} points to Level ${rewardLevel + 1}`}</span>
+                <span>{rewardProgress}%</span>
+              </div>
+              <div className="profile-level-progress-track" role="progressbar" aria-label="Progress toward next level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={rewardProgress}>
+                <span style={{ width: `${rewardProgress}%` }} />
+              </div>
+              </div>
+              {profile.earned_badges?.length ? (
+              <div className="profile-badge-list">
+                {profile.earned_badges.slice(0, 4).map((badge) => (
+                  <span key={badge.id || badge.badge_name} className="profile-badge-chip" title={badge.description || badge.badge_name}>
+                    <Star aria-hidden="true" />
+                    {badge.badge_name}
+                  </span>
+                ))}
+              </div>
+              ) : (
+              <p className="profile-overview-empty">No earned badges to display yet.</p>
+              )}
+            </section>
+            {profileTab === "Overview" ? (
+              <div className="profile-overview profile-sidebar-overview">
+                <section className="profile-overview-card">
+                  <div className="profile-overview-heading">
+                    <div>
+                      <p className="profile-overview-eyebrow">Recent activity</p>
+                      <h3>Community contributions</h3>
+                    </div>
+                    <Users aria-hidden="true" />
+                  </div>
+                  <div className="profile-contribution-grid">
+                    {[
+                      ["Posts", posts.filter((post) => post.type === "Post" && !post.isRepost).length, FileText],
+                      ["Blogs", posts.filter((post) => post.type === "Blog" && !post.isRepost).length, Briefcase],
+                      ["Forums", posts.filter((post) => post.type === "Forum" && !post.isRepost).length, MessageSquareText],
+                      ["Places shared", posts.filter((post) => post.type === "Tourist Spot").length, MapPin],
+                    ].map(([label, count, Icon]) => (
+                      <div key={label} className="profile-contribution-stat">
+                        <Icon aria-hidden="true" />
+                        <strong>{count}</strong>
+                        <span>{label}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="profile-overview-caption">Counts reflect content currently available on this profile.</p>
+                </section>
+
+                <section className="profile-overview-card">
+                  <div className="profile-overview-heading">
+                    <div>
+                      <p className="profile-overview-eyebrow">Travel portfolio</p>
+                      <h3>Destinations shared</h3>
+                    </div>
+                    <MapPin aria-hidden="true" />
+                  </div>
+                  {posts.some((post) => post.type === "Tourist Spot") ? (
+                    <div className="profile-travel-preview">
+                      {posts.filter((post) => post.type === "Tourist Spot").slice(0, 3).map((spot) => (
+                        <Link key={spot.id} href={spot.href} className="profile-travel-item">
+                          {spot.media ? <img src={spot.media} alt="" /> : <span className="profile-travel-placeholder"><MapPin aria-hidden="true" /></span>}
+                          <span><strong>{spot.title}</strong><small>{spot.location || "Shared destination"}</small></span>
+                        </Link>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="profile-overview-empty">No destination contributions to show. Visit tracking is not available on this profile.</p>
+                  )}
+                  {profileTabs.includes("Travel") ? (
+                    <button type="button" className="profile-overview-link-button" onClick={() => setProfileTab("Travel")}>View travel contributions <span aria-hidden="true">→</span></button>
+                  ) : null}
+                </section>
+              </div>
+            ) : null}
+            </>
+            ) : null}
+
+            </aside>
+            )}
+
+            <section className={profileTab === "Photos" ? "profile-content-main col-span-full min-w-0" : "profile-content-main min-w-0 space-y-4"}>
+              {profileTab === "Photos" ? (
+                isBlocked ? (
+                  <div className="usr-card p-5 text-sm text-slate-600">Photos are hidden while this profile is blocked.</div>
+                ) : canViewProfileContent ? (
+                  <ProfilePhotos
+                    key={profile.id}
+                    profileId={profile.id}
+                    profileImage={profile.profile_image_url}
+                    coverImage={profile.cover_photo_url}
+                    postImages={sharedProfileImages}
+                    isOwner={isOwnProfile}
+                  />
+                ) : (
+                  <div className="usr-card p-5">
+                    <p className="text-sm font-bold text-slate-900">This account is private</p>
+                    <p className="mt-1 text-sm text-slate-600">Follow this member to request access to their photos and albums.</p>
+                  </div>
+                )
+              ) : (
+                <>
               {profile.is_private && !isFollowing ? (
                 <div className="usr-card p-5">
                   <p className="text-sm font-bold text-slate-900">This account is private</p>
@@ -906,102 +1062,6 @@ export default function PublicProfilePage() {
                   </Link>
                 ) : null}
               </div>
-
-              <div className="profile-tabs" role="tablist" aria-label="Profile content">
-                {profileTabs.map((tab) => (
-                  <button
-                    key={tab}
-                    type="button"
-                    role="tab"
-                    aria-selected={profileTab === tab}
-                    onClick={() => setProfileTab(tab)}
-                    className="profile-tab"
-                  >
-                    {tab}
-                  </button>
-                ))}
-              </div>
-
-          {profileTab === "Overview" ? (
-            <div className="profile-overview">
-              <section className="profile-overview-card profile-rewards-card">
-                <div className="profile-overview-heading">
-                  <div>
-                    <p className="profile-overview-eyebrow">Community rewards</p>
-                    <h3>Achievements</h3>
-                  </div>
-                  <Star aria-hidden="true" />
-                </div>
-                <div className="profile-reward-stats">
-                  <div><strong>{Number(profile.points) || 0}</strong><span>Points</span></div>
-                  <div><strong>Level {profile.level || 1}</strong><span>Current level</span></div>
-                  <div><strong>{profile.earned_badges?.length || 0}</strong><span>Badges earned</span></div>
-                </div>
-                {profile.earned_badges?.length ? (
-                  <div className="profile-badge-list">
-                    {profile.earned_badges.slice(0, 4).map((badge) => (
-                      <span key={badge.id} className="profile-badge-chip" title={badge.description || badge.badge_name}>
-                        <Star aria-hidden="true" />
-                        {badge.badge_name}
-                      </span>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="profile-overview-empty">No earned badges to display yet.</p>
-                )}
-              </section>
-
-              <section className="profile-overview-card">
-                <div className="profile-overview-heading">
-                  <div>
-                    <p className="profile-overview-eyebrow">Recent activity</p>
-                    <h3>Community contributions</h3>
-                  </div>
-                  <Users aria-hidden="true" />
-                </div>
-                <div className="profile-contribution-grid">
-                  {[
-                    ["Posts", posts.filter((post) => post.type === "Post" && !post.isRepost).length, FileText],
-                    ["Blogs", posts.filter((post) => post.type === "Blog" && !post.isRepost).length, Briefcase],
-                    ["Forums", posts.filter((post) => post.type === "Forum" && !post.isRepost).length, MessageSquareText],
-                    ["Places shared", posts.filter((post) => post.type === "Tourist Spot").length, MapPin],
-                  ].map(([label, count, Icon]) => (
-                    <div key={label} className="profile-contribution-stat">
-                      <Icon aria-hidden="true" />
-                      <strong>{count}</strong>
-                      <span>{label}</span>
-                    </div>
-                  ))}
-                </div>
-                <p className="profile-overview-caption">Counts reflect content currently available on this profile.</p>
-              </section>
-
-              <section className="profile-overview-card">
-                <div className="profile-overview-heading">
-                  <div>
-                    <p className="profile-overview-eyebrow">Travel portfolio</p>
-                    <h3>Destinations shared</h3>
-                  </div>
-                  <MapPin aria-hidden="true" />
-                </div>
-                {posts.some((post) => post.type === "Tourist Spot") ? (
-                  <div className="profile-travel-preview">
-                    {posts.filter((post) => post.type === "Tourist Spot").slice(0, 3).map((spot) => (
-                      <Link key={spot.id} href={spot.href} className="profile-travel-item">
-                        {spot.media ? <img src={spot.media} alt="" /> : <span className="profile-travel-placeholder"><MapPin aria-hidden="true" /></span>}
-                        <span><strong>{spot.title}</strong><small>{spot.location || "Shared destination"}</small></span>
-                      </Link>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="profile-overview-empty">No destination contributions to show. Visit tracking is not available on this profile.</p>
-                )}
-                {profileTabs.includes("Travel") ? (
-                  <button type="button" className="profile-overview-link-button" onClick={() => setProfileTab("Travel")}>View travel contributions <span aria-hidden="true">→</span></button>
-                ) : null}
-              </section>
-            </div>
-          ) : null}
 
           {profileTab === "Travel" && !isBlocked ? (
             <section className="profile-travel-section">
@@ -1110,7 +1170,7 @@ export default function PublicProfilePage() {
 
                     {profileTab !== "Videos" && mediaList.length ? (
                       <div className="mt-3 overflow-hidden rounded-[16px] border border-slate-200 bg-slate-100">
-                        <PostMediaGallery images={mediaList} detailHref={post.href} />
+                        <PostMediaGallery images={mediaList} />
                       </div>
                     ) : null}
 
@@ -1125,7 +1185,7 @@ export default function PublicProfilePage() {
                     )) : null}
 
                     <div className="profile-post-actions">
-                      <ProfileFeedActions post={post} userId={viewerId} />
+                      <ProfileFeedActions post={post} userId={viewerId} profileStyle />
                     </div>
                     </div>
                   </article>
@@ -1147,6 +1207,8 @@ export default function PublicProfilePage() {
               </p>
             </div>
           )}
+                </>
+              )}
                 </>
               )}
             </section>

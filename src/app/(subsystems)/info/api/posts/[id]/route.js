@@ -2,6 +2,8 @@ import { createClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
 import { getServerSession } from '@/lib/serverAuth'
 import { publicErrorMessage } from '@/lib/publicError'
+import { notifyModerators } from '@/lib/adminNotifications'
+import { getActivePublishingRestriction } from '@/lib/contentRestrictions'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
@@ -29,19 +31,51 @@ export async function PATCH(request, { params }) {
   const adminSupabase = getAdminClient()
   if (!adminSupabase) return NextResponse.json({ success: false, message: 'Post service is not configured.' }, { status: 500 })
   const body = await request.json().catch(() => ({}))
-  const status = body.status === 'archived' ? 'archived' : body.status === 'published' ? 'published' : null
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return NextResponse.json({ success: false, message: 'A valid post update is required.' }, { status: 400 })
+  }
+  const hasStatus = Object.prototype.hasOwnProperty.call(body, 'status')
+  const status = body.status
+  if (hasStatus && !['archived', 'published'].includes(status)) {
+    return NextResponse.json({ success: false, message: 'Post status must be archived or restored for review.' }, { status: 400 })
+  }
   const hasTitle = Object.prototype.hasOwnProperty.call(body, 'title')
   const hasContent = Object.prototype.hasOwnProperty.call(body, 'content')
   const hasVisibility = Object.prototype.hasOwnProperty.call(body, 'visibility')
   const title = hasTitle ? String(body.title || '').trim() : null
   const content = hasContent ? String(body.content || '').trim() : null
   const visibility = hasVisibility && ['public', 'followers', 'private'].includes(body.visibility) ? body.visibility : null
-  if (!status && !hasTitle && !hasContent && !visibility) return NextResponse.json({ success: false, message: 'Invalid post update.' }, { status: 400 })
+  if (!hasStatus && !hasTitle && !hasContent && !hasVisibility) return NextResponse.json({ success: false, message: 'Invalid post update.' }, { status: 400 })
   if ((hasTitle && !title) || (hasContent && !content)) return NextResponse.json({ success: false, message: 'Title and content cannot be empty.' }, { status: 400 })
+  if ((hasTitle && title.length > 180) || (hasContent && content.length > 10000)) {
+    return NextResponse.json({ success: false, message: 'The post title or message exceeds the allowed length.' }, { status: 400 })
+  }
   if (hasVisibility && !visibility) return NextResponse.json({ success: false, message: 'Invalid post visibility.' }, { status: 400 })
 
+  const { data: currentPost, error: lookupError } = await adminSupabase
+    .from('info_user_posts')
+    .select('id, user_id, title, content, status')
+    .eq('id', postId)
+    .eq('user_id', userId)
+    .maybeSingle()
+  if (lookupError) return NextResponse.json({ success: false, message: publicErrorMessage(lookupError) }, { status: 400 })
+  if (!currentPost) return NextResponse.json({ success: false, message: 'Post not found or not owned by you.' }, { status: 404 })
+
+  const contentChanged = (hasTitle && title !== currentPost.title)
+    || (hasContent && content !== currentPost.content)
+  if (status === 'published' || (contentChanged && status !== 'archived')) {
+    const restriction = await getActivePublishingRestriction(adminSupabase, userId)
+    if (restriction) {
+      return NextResponse.json({ success: false, message: 'Your account is currently restricted from submitting posts.' }, { status: 403 })
+    }
+  }
+
   const updatePayload = { updated_at: new Date().toISOString() }
-  if (status) updatePayload.status = status
+  if (status === 'archived') {
+    updatePayload.status = 'archived'
+  } else if (contentChanged || status === 'published') {
+    updatePayload.status = 'pending'
+  }
   if (hasTitle) updatePayload.title = title
   if (hasContent) updatePayload.content = content
   if (hasVisibility) updatePayload.visibility = visibility
@@ -63,7 +97,18 @@ export async function PATCH(request, { params }) {
 
   if (error) return NextResponse.json({ success: false, message: publicErrorMessage(error) }, { status: 400 })
   if (!data) return NextResponse.json({ success: false, message: 'Post not found or not owned by you.' }, { status: 404 })
-  return NextResponse.json({ success: true, post: data })
+  if (data.status === 'pending' && currentPost.status !== 'pending') {
+    await notifyModerators(adminSupabase, {
+      actorId: userId,
+      title: 'Community post awaiting approval',
+      message: `An updated community post needs review: ${data.title}`,
+      type: 'warning',
+      link: '/info/admin/post-moderation',
+    })
+  }
+  return NextResponse.json({ success: true, post: data }, {
+    headers: { 'Cache-Control': 'private, no-store' },
+  })
 }
 
 export async function DELETE(request, { params }) {

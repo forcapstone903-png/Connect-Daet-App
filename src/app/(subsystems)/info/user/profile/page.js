@@ -28,12 +28,14 @@ import { supabase } from '@/lib/supabase'
 import { getStoredSession, updateStoredSession } from '@/lib/authCookies'
 import { performLogout } from '@/lib/clientLogout'
 import { notifyToast } from '@/lib/toast.mjs'
-import { invalidateCachePrefix } from '@/lib/cache'
+import { getCacheKey, invalidateCache, invalidateCachePrefix } from '@/lib/cache'
 import { isOwnOriginalPost } from '@/lib/postOwnership'
 import { filterValidUuidValues } from '@/lib/uuid'
 import { getLevelFromPoints } from '@/lib/gamification'
 import { normalizeCalendarDate } from '@/lib/eventCalendar'
 import PostMediaGallery from '@/app/(subsystems)/info/components/user/PostMediaGallery'
+import ProfilePhotos from '@/app/(subsystems)/info/components/user/ProfilePhotos'
+import VerificationApplicationSection from '@/app/(subsystems)/info/user/settings/_components/VerificationApplicationSection'
 import QuoteRepostCard from '@/app/(subsystems)/info/components/user/QuoteRepostCard'
 import { getPostImages, getPostVideos } from '@/lib/postMedia'
 import { filterProfilePosts, getProfileContentTabs } from '@/lib/profileContent'
@@ -146,7 +148,6 @@ export default function UserProfilePage() {
   const [stats, setStats] = useState({
     followers: 0,
     following: 0,
-    friends: 0,
     posts: 0,
     points: 0,
   })
@@ -385,6 +386,7 @@ export default function UserProfilePage() {
             type: 'Post',
             title: post.title || 'Community update',
             content: post.content || 'Shared a community post.',
+            status: post.status,
             created_at: post.created_at,
             category: 'Community',
             href: `/info/user/posts/${post.id}`,
@@ -568,7 +570,6 @@ export default function UserProfilePage() {
         setStats({
           followers: followSummary?.followers_count ?? 0,
           following: followSummary?.following_count ?? 0,
-          friends: followSummary?.friends_count ?? followSummary?.friends?.length ?? 0,
           posts: enrichedPosts.length,
           points: userData?.points || nextProfile.points || 0,
         })
@@ -673,6 +674,7 @@ export default function UserProfilePage() {
     return eventsJoined > 0 ? [...tabs, 'Registered Events'] : tabs
   }, [eventsJoined, userPosts])
   const pinnedPosts = useMemo(() => userPosts.filter((post) => post.pinned), [userPosts])
+  const sharedProfileImages = useMemo(() => userPosts.flatMap(getPostImages), [userPosts])
 
   const updateProfileRepostNote = async (post, quoteText) => {
     if (!post?.repost_id || post.reposted_by !== userId) return
@@ -775,10 +777,13 @@ export default function UserProfilePage() {
       notifyToast(result.message || 'Unable to edit post.', 'error')
       return
     }
-    setUserPosts((previous) => previous.map((item) => item.id === post.id ? { ...item, title, content } : item))
+    setUserPosts((previous) => previous.map((item) => item.id === post.id ? { ...item, ...result.post } : item))
     setOpenPostMenu(null)
     invalidateCachePrefix('profile:user:')
-    notifyToast('Post updated.', 'success')
+    invalidateCache(getCacheKey('feed', 'user', userId, 'dashboard'))
+    notifyToast(result.post?.status === 'pending'
+      ? 'Post updated and sent for moderator review.'
+      : 'Post updated.', 'success')
   }
 
   const handleSaveProfile = async () => {
@@ -878,7 +883,7 @@ export default function UserProfilePage() {
           <Link role="menuitem" href="/info/user/events/calendar" onClick={() => setProfileActionsOpen(false)} className="flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-teal-50 hover:text-teal-700"><CalendarDays className="h-4 w-4" />Event Calendar</Link>
           <Link role="menuitem" href="/info/user/profile/archive" onClick={() => setProfileActionsOpen(false)} className="flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-amber-50 hover:text-amber-700"><Archive className="h-4 w-4" />Archive</Link>
           <Link role="menuitem" href="/info/user/drafts" onClick={() => setProfileActionsOpen(false)} className="flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"><FilePenLine className="h-4 w-4" />Drafts</Link>
-          <Link role="menuitem" href="/info/user/blog-submissions" onClick={() => setProfileActionsOpen(false)} className="flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-sky-50 hover:text-sky-700"><FilePenLine className="h-4 w-4" />My blog posts</Link>
+          <Link role="menuitem" href="/info/user/blog-submissions" onClick={() => setProfileActionsOpen(false)} className="flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-sky-50 hover:text-sky-700"><FilePenLine className="h-4 w-4" />My contents</Link>
           <Link role="menuitem" href="/info/user/settings" onClick={() => setProfileActionsOpen(false)} className="flex items-center gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"><Settings className="h-4 w-4" />Settings</Link>
           <div className="my-1 border-t border-slate-100" role="separator" />
           <button role="menuitem" type="button" onClick={() => { setProfileActionsOpen(false); setShowLogoutConfirm(true) }} className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-red-600 hover:bg-red-50"><LogOut className="h-4 w-4" />Log out</button>
@@ -897,15 +902,13 @@ export default function UserProfilePage() {
             <div className="profile-own-cover-background">
               {profile.cover_photo_url ? (
                 <img src={profile.cover_photo_url} alt="Cover photo" className="profile-cover-image" />
-              ) : null}
+              ) : <div className="profile-cover-scene" role="img" aria-label="Blue coastal scenery inspired by Daet, Camarines Norte" />}
               <div className="absolute inset-0 z-10 bg-gradient-to-t from-slate-950/45 via-slate-950/10 to-transparent" />
             </div>
             <div className="usr-profile-avatar profile-own-cover-avatar flex shrink-0 items-center justify-center overflow-hidden">
               {profile.avatar_url ? <img src={profile.avatar_url} alt={profile.full_name} className="h-full w-full object-cover" /> : getInitials(profile.full_name)}
             </div>
           </div>
-
-          {renderProfileActions('profile-actions-menu-desktop absolute right-3 top-3 z-30')}
 
           <div className="profile-identity-strip profile-own-identity-strip border-b border-slate-200 px-3 pb-4 sm:px-5 sm:pb-5">
             <div className="profile-own-identity-content flex flex-col gap-4 pt-4 sm:flex-row sm:items-center sm:justify-between">
@@ -918,21 +921,39 @@ export default function UserProfilePage() {
                 {profile.bio && <p className="profile-header-bio">{profile.bio}</p>}
               </div>
               <div className="profile-own-actions flex w-full flex-wrap items-center gap-2 sm:w-auto sm:justify-end">
-                <Link href="/info/user/blogs/new" className="usr-section-secondary"><FilePenLine className="h-4 w-4" />Create Post</Link>
+                <Link href="/info/user/blogs/new?share=community_post" className="usr-section-secondary"><FilePenLine className="h-4 w-4" />Create Post</Link>
                 <Link href="/info/user/profile/edit" className="usr-section-primary"><Wand2 className="h-4 w-4" />Edit Profile</Link>
               </div>
             </div>
           </div>
 
-          <div className="profile-stat-strip grid grid-cols-2 border-b border-slate-200 text-center sm:grid-cols-4">
+          <div className="profile-stat-strip grid grid-cols-3 border-b border-slate-200 text-center">
             <div className="border-r border-slate-200 px-2 py-3"><p className="text-xl font-black text-slate-900">{stats.posts}</p><p className="usr-stat-label mt-0.5">Posts</p></div>
             <Link href="/info/user/profile/connections?tab=followers" className="border-r border-slate-200 px-2 py-3 transition hover:bg-sky-50"><p className="text-xl font-black text-slate-900">{stats.followers}</p><p className="usr-stat-label mt-0.5">Followers</p></Link>
-            <Link href="/info/user/profile/connections?tab=friends" className="border-r border-slate-200 px-2 py-3 transition hover:bg-sky-50"><p className="text-xl font-black text-slate-900">{stats.friends}</p><p className="usr-stat-label mt-0.5">Friends</p></Link>
             <Link href="/info/user/profile/connections?tab=following" className="px-2 py-3 transition hover:bg-sky-50"><p className="text-xl font-black text-slate-900">{stats.following}</p><p className="usr-stat-label mt-0.5">Following</p></Link>
           </div>
 
+          <div className="px-3 pt-3 sm:px-5">
+            <div className="profile-tabs profile-tabs-header" role="tablist" aria-label="Profile content">
+              {profileTabs.map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  role="tab"
+                  aria-selected={profileTab === tab}
+                  onClick={() => setProfileTab(tab)}
+                  className="profile-tab"
+                >
+                  {tab}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="profile-content-layout profile-own-content-layout px-3 py-4 sm:px-5 sm:py-5">
-            <section className="usr-card profile-about-card p-4 sm:p-5">
+            {profileTab !== 'Photos' && (
+            <aside className="profile-content-sidebar profile-own-sidebar space-y-4">
+              <section className="usr-card profile-about-card p-4 sm:p-5">
               <div className="mb-3 flex items-center justify-between">
                   <p className="text-[10px] font-black uppercase tracking-[0.2em] text-teal-700">About</p>
                   <span className="rounded-full bg-teal-50 px-2.5 py-1 text-xs font-bold text-teal-700">{levelName}</span>
@@ -954,139 +975,152 @@ export default function UserProfilePage() {
                   </div>
               </div>
 
-            </section>
+              </section>
 
-            <section className="profile-content-main min-w-0 space-y-4">
-              <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div><p className="text-[10px] font-black uppercase tracking-[0.18em] text-teal-700">Wall</p><h2 className="mt-1 text-lg font-black text-slate-900">Shared content</h2></div>
+              <section className="profile-overview-card profile-shared-content-card">
+                <div className="profile-overview-heading">
+                  <div>
+                    <p className="profile-overview-eyebrow">Your community posts</p>
+                    <h3>Shared Content</h3>
+                  </div>
+                  <span className="profile-shared-content-count">{sharedProfileImages.length}</span>
                 </div>
+                {sharedProfileImages.length ? (
+                  <PostMediaGallery images={sharedProfileImages} />
+                ) : (
+                  <p className="profile-overview-empty">Photos shared in your posts will appear here.</p>
+                )}
+              </section>
 
-                <div className="profile-tabs" role="tablist" aria-label="Profile content">
-                  {profileTabs.map((tab) => (
-                    <button
-                      key={tab}
-                      type="button"
-                      role="tab"
-                      aria-selected={profileTab === tab}
-                      onClick={() => setProfileTab(tab)}
-                      className="profile-tab"
-                    >
-                      {tab}
-                    </button>
-                  ))}
+              <section className="profile-overview-card profile-rewards-card">
+                <div className="profile-overview-heading">
+                  <div>
+                    <p className="profile-overview-eyebrow">Your progress</p>
+                    <h3>Rewards & achievements</h3>
+                  </div>
+                  <Trophy aria-hidden="true" />
                 </div>
+                <div className="profile-reward-stats">
+                  <div><strong>{Number(profile.points) || 0}</strong><span>Points</span></div>
+                  <div><strong>Level {rewardProgress.level}</strong><span>Current level</span></div>
+                  <div><strong>{badges.length}</strong><span>Badges earned</span></div>
+                </div>
+                <div className="profile-level-progress">
+                  <div className="profile-level-progress-copy">
+                    <span>{rewardProgress.nextThreshold === null ? 'Maximum level reached' : `${rewardProgress.pointsNeeded} points to Level ${rewardProgress.level + 1}`}</span>
+                    <span>{rewardProgress.percent}%</span>
+                  </div>
+                  <div className="profile-level-progress-track" role="progressbar" aria-label="Progress toward next level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={rewardProgress.percent}>
+                    <span style={{ width: `${rewardProgress.percent}%` }} />
+                  </div>
+                </div>
+                {badges.length > 0 ? (
+                  <div className="profile-badge-list">
+                    {badges.slice(0, 4).map((badge) => (
+                      <span key={badge.id || badge.badge_name} className="profile-badge-chip" title={badge.description || badge.badge_description || badge.badge_name}>
+                        <Star aria-hidden="true" />
+                        {badge.badge_name}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="profile-overview-empty">No earned badges yet. Keep contributing to unlock achievements.</p>
+                )}
+                <div className="profile-overview-footer">
+                  <Link href="/info/user/rewards">View rewards <span aria-hidden="true">→</span></Link>
+                </div>
+              </section>
+              {profileTab === 'Overview' && (
+                <div className="profile-overview profile-sidebar-overview">
+              <VerificationApplicationSection />
 
-                {profileTab === 'Overview' && (
-                  <div className="profile-overview">
-                    <section className="profile-overview-card profile-rewards-card">
-                      <div className="profile-overview-heading">
-                        <div>
-                          <p className="profile-overview-eyebrow">Your progress</p>
-                          <h3>Rewards & achievements</h3>
-                        </div>
-                        <Trophy aria-hidden="true" />
-                      </div>
-                      <div className="profile-reward-stats">
-                        <div><strong>{Number(profile.points) || 0}</strong><span>Points</span></div>
-                        <div><strong>Level {rewardProgress.level}</strong><span>Current level</span></div>
-                        <div><strong>{badges.length}</strong><span>Badges earned</span></div>
-                      </div>
-                      <div className="profile-level-progress">
-                        <div className="profile-level-progress-copy">
-                          <span>{rewardProgress.nextThreshold === null ? 'Maximum level reached' : `${rewardProgress.pointsNeeded} points to Level ${rewardProgress.level + 1}`}</span>
-                          <span>{rewardProgress.percent}%</span>
-                        </div>
-                        <div className="profile-level-progress-track" role="progressbar" aria-label="Progress toward next level" aria-valuemin={0} aria-valuemax={100} aria-valuenow={rewardProgress.percent}>
-                          <span style={{ width: `${rewardProgress.percent}%` }} />
-                        </div>
-                      </div>
-                      {badges.length > 0 ? (
-                        <div className="profile-badge-list">
-                          {badges.slice(0, 4).map((badge) => (
-                            <span key={badge.id || badge.badge_name} className="profile-badge-chip" title={badge.description || badge.badge_description || badge.badge_name}>
-                              <Star aria-hidden="true" />
-                              {badge.badge_name}
-                            </span>
-                          ))}
-                        </div>
-                      ) : (
-                        <p className="profile-overview-empty">No earned badges yet. Keep contributing to unlock achievements.</p>
-                      )}
-                      <div className="profile-overview-footer">
-                        <Link href="/info/user/rewards">View rewards <span aria-hidden="true">→</span></Link>
-                      </div>
-                    </section>
-
-                    {profileCompletion.items.length > 0 && !profileCompletion.items.every((item) => item.complete) && (
-                      <section className="profile-overview-card">
-                        <div className="profile-overview-heading">
-                          <div>
-                            <p className="profile-overview-eyebrow">Your profile</p>
-                            <h3>Profile completion</h3>
-                          </div>
-                          <strong className="profile-completion-value">{profileCompletion.percent}%</strong>
-                        </div>
-                        <div className="profile-level-progress-track" role="progressbar" aria-label="Profile completion" aria-valuemin={0} aria-valuemax={100} aria-valuenow={profileCompletion.percent}>
-                          <span style={{ width: `${profileCompletion.percent}%` }} />
-                        </div>
-                        <ul className="profile-completion-list">
-                          {profileCompletion.items.map((item) => (
-                            <li key={item.label} data-complete={item.complete}>
-                              <span aria-hidden="true">{item.complete ? '✓' : '○'}</span>
-                              {item.label}
-                            </li>
-                          ))}
-                        </ul>
-                        <Link className="profile-overview-link" href="/info/user/profile/edit">Complete your profile <span aria-hidden="true">→</span></Link>
-                      </section>
-                    )}
-
-                    {pinnedPosts.length > 0 && (
-                      <section className="profile-overview-card">
-                        <div className="profile-overview-heading">
-                          <div>
-                            <p className="profile-overview-eyebrow">Showcase</p>
-                            <h3>Featured content</h3>
-                          </div>
-                          <Star aria-hidden="true" />
-                        </div>
-                        <div className="profile-featured-list">
-                          {pinnedPosts.slice(0, 3).map((post) => (
-                            <Link key={`${post.type}-${post.id}`} href={post.href}>
-                              <span>{post.type}</span>
-                              <strong>{post.title}</strong>
-                              <span aria-hidden="true">→</span>
-                            </Link>
-                          ))}
-                        </div>
-                      </section>
-                    )}
-
+                  {profileCompletion.items.length > 0 && !profileCompletion.items.every((item) => item.complete) && (
                     <section className="profile-overview-card">
                       <div className="profile-overview-heading">
                         <div>
-                          <p className="profile-overview-eyebrow">Explore</p>
-                          <h3>My travel journey</h3>
+                          <p className="profile-overview-eyebrow">Your profile</p>
+                          <h3>Profile completion</h3>
                         </div>
-                        <MapPin aria-hidden="true" />
+                        <strong className="profile-completion-value">{profileCompletion.percent}%</strong>
                       </div>
-                      {travelDestinations.length > 0 ? (
-                        <div className="profile-travel-preview">
-                          {travelDestinations.slice(0, 3).map((spot) => (
-                            <Link key={spot.id} href={spot.href} className="profile-travel-item">
-                              {spot.media ? <img src={spot.media} alt="" /> : <span className="profile-travel-placeholder"><MapPin aria-hidden="true" /></span>}
-                              <span><strong>{spot.title}</strong><small>{spot.isFavorite ? 'Favorite destination' : spot.location || 'Shared destination'}</small></span>
-                            </Link>
-                          ))}
-                        </div>
-                      ) : (
-                        <p className="profile-overview-empty">No shared or favorite destinations saved yet. This profile does not track visits automatically.</p>
-                      )}
-                      {profileTabs.includes('Travel') && <button type="button" className="profile-overview-link-button" onClick={() => setProfileTab('Travel')}>Explore shared destinations <span aria-hidden="true">→</span></button>}
+                      <div className="profile-level-progress-track" role="progressbar" aria-label="Profile completion" aria-valuemin={0} aria-valuemax={100} aria-valuenow={profileCompletion.percent}>
+                        <span style={{ width: `${profileCompletion.percent}%` }} />
+                      </div>
+                      <ul className="profile-completion-list">
+                        {profileCompletion.items.map((item) => (
+                          <li key={item.label} data-complete={item.complete}>
+                            <span aria-hidden="true">{item.complete ? '✓' : '○'}</span>
+                            {item.label}
+                          </li>
+                        ))}
+                      </ul>
+                      <Link className="profile-overview-link" href="/info/user/profile/edit">Complete your profile <span aria-hidden="true">→</span></Link>
                     </section>
+                  )}
 
-                  </div>
-                )}
+                  {pinnedPosts.length > 0 && (
+                    <section className="profile-overview-card">
+                      <div className="profile-overview-heading">
+                        <div>
+                          <p className="profile-overview-eyebrow">Showcase</p>
+                          <h3>Featured content</h3>
+                        </div>
+                        <Star aria-hidden="true" />
+                      </div>
+                      <div className="profile-featured-list">
+                        {pinnedPosts.slice(0, 3).map((post) => (
+                          <Link key={`${post.type}-${post.id}`} href={post.href}>
+                            <span>{post.type}</span>
+                            <strong>{post.title}</strong>
+                            <span aria-hidden="true">→</span>
+                          </Link>
+                        ))}
+                      </div>
+                    </section>
+                  )}
+
+                  <section className="profile-overview-card">
+                    <div className="profile-overview-heading">
+                      <div>
+                        <p className="profile-overview-eyebrow">Explore</p>
+                        <h3>My travel journey</h3>
+                      </div>
+                      <MapPin aria-hidden="true" />
+                    </div>
+                    {travelDestinations.length > 0 ? (
+                      <div className="profile-travel-preview">
+                        {travelDestinations.slice(0, 3).map((spot) => (
+                          <Link key={spot.id} href={spot.href} className="profile-travel-item">
+                            {spot.media ? <img src={spot.media} alt="" /> : <span className="profile-travel-placeholder"><MapPin aria-hidden="true" /></span>}
+                            <span><strong>{spot.title}</strong><small>{spot.isFavorite ? 'Favorite destination' : spot.location || 'Shared destination'}</small></span>
+                          </Link>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="profile-overview-empty">No shared or favorite destinations saved yet. This profile does not track visits automatically.</p>
+                    )}
+                    {profileTabs.includes('Travel') && <button type="button" className="profile-overview-link-button" onClick={() => setProfileTab('Travel')}>Explore shared destinations <span aria-hidden="true">→</span></button>}
+                  </section>
+                </div>
+              )}
+            </aside>
+            )}
+
+            <section className={profileTab === 'Photos' ? 'profile-content-main col-span-full min-w-0' : 'profile-content-main min-w-0 space-y-4'}>
+              {profileTab === 'Photos' ? (
+                <ProfilePhotos
+                  key={userId}
+                  profileId={userId}
+                  profileImage={profile.avatar_url || profile.profile_image_url}
+                  coverImage={profile.cover_photo_url}
+                  postImages={sharedProfileImages}
+                  isOwner
+                />
+              ) : (
+                <>
+              <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div><p className="text-[10px] font-black uppercase tracking-[0.18em] text-teal-700">Wall</p><h2 className="mt-1 text-lg font-black text-slate-900">Community posts</h2></div>
+                </div>
 
                 {profileTab === 'Travel' && (
                   <section className="profile-travel-section">
@@ -1212,6 +1246,8 @@ export default function UserProfilePage() {
                               {profile.user_type === 'admin' && <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-500" aria-label="Verified organization" />}
                               <span aria-hidden="true">·</span>
                               <PostTimestamp value={post.created_at} />
+                              {post.status === 'pending' && <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-700">Pending review</span>}
+                              {post.status === 'rejected' && <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-bold text-rose-700">Not approved</span>}
                             </div>
                           </div>
                         </div>
@@ -1219,7 +1255,7 @@ export default function UserProfilePage() {
                         <Link href={post.href} className="profile-post-title mt-4 block"><h3>{post.title}</h3></Link>
                         <p className="profile-post-description">{post.type === 'Forum' ? parsePostContent(post.content).text : post.content}</p>
                         {(profileTab === 'Videos' ? getPostVideos(post).length > 0 : getPostImages(post).length > 0 || getPostVideos(post).length > 0) && <div className="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
-                          {profileTab !== 'Videos' && getPostImages(post).length > 0 && <PostMediaGallery images={getPostImages(post)} detailHref={post.href} />}
+                          {profileTab !== 'Videos' && getPostImages(post).length > 0 && <PostMediaGallery images={getPostImages(post)} />}
                           {profileTab !== 'Photos' && getPostVideos(post).map((url, index) => <video key={`${url}-${index}`} src={url} controls className="aspect-[16/8.5] w-full object-cover" preload="metadata" />)}
                         </div>}
 
@@ -1227,6 +1263,7 @@ export default function UserProfilePage() {
                           <ProfileFeedActions
                             post={post}
                             userId={userId}
+                            profileStyle
                             postActionMenuProps={{
                               visibility: post.visibility || 'public',
                               onEdit: isOwnOriginalPost(post, userId) && post.type === 'Post' ? () => void editProfilePost(post) : undefined,
@@ -1242,7 +1279,7 @@ export default function UserProfilePage() {
                       <div className="usr-empty-state !border-dashed text-sm text-slate-500">
                         <p className="font-semibold text-slate-700">{profileTab === 'Overview' ? 'No recent posts yet' : `No ${profileTab.toLowerCase()} to show`}</p>
                         <p className="mt-1">{profileTab === 'Overview' ? 'Share a story or start a forum discussion to add your first community update.' : `Your ${profileTab.toLowerCase()} will appear here when you share them.`}</p>
-                        <Link href="/info/user/blogs/new" className="usr-section-primary mt-5 inline-flex">Create a post</Link>
+                        <Link href="/info/user/blogs/new?share=community_post" className="usr-section-primary mt-5 inline-flex">Create a post</Link>
                       </div>
                     )}
                 </div>
@@ -1395,6 +1432,8 @@ export default function UserProfilePage() {
                   </button>
                 </div>
               </div>
+                </>
+              )}
             </section>
           </div>
         </div>

@@ -82,7 +82,8 @@ Some forum details and participation features require sign-in.
 
 Open the visitor **Alerts** page at `/info/visitor/alerts` to view current
 public notices. The visitor homepage may also show announcements, events,
-emergency contact details, and discovery shortcuts.
+emergency contact details, and discovery shortcuts. Announcements remain
+available for 24 hours after publication, then move out of public view.
 
 ## For registered users
 
@@ -115,6 +116,12 @@ information that you do not want to share.
 Community posts, blogs, comments, forum topics, and replies may be held for
 moderator review before they are visible. Follow the community guidelines and
 check the item's status if it does not appear publicly.
+
+When low-risk auto-publishing is enabled, a moderator may grant verified
+accounts trusted posting for stories, community posts, and forum topics. Trust
+bypasses only the account-age and approved-post-count thresholds; content and
+media checks, reports, rate limits, violations, and active restrictions still
+apply.
 
 ### Participate in the community
 
@@ -149,16 +156,18 @@ signed-in users review an active posting restriction and submit an appeal.
 Enter a clear explanation and include relevant context. The page also shows
 available appeal history and moderator notes.
 
-An account suspension that blocks sign-in is different from a posting
-restriction. Follow the instructions shown by the site when sign-in is
-blocked; do not assume the posting-appeal form is available for every type of
-restriction.
+An account suspension is view-only: you can browse content and submit an
+account-suspension appeal, but cannot post, comment, react, message other users,
+or change account settings while it is active.
 
 ## Account settings and privacy
 
 Open **Settings** at `/info/user/settings`. Available categories include:
 
 - **Profile information:** manage supported personal and profile details.
+- **Verification:** review account checks and apply for a verified badge. A
+  moderator reviews each application; trusted auto-publishing is separate and
+  never bypasses content, media, report, rate, violation, or restriction checks.
 - **Security and authentication:** change or recover your password and review
   available sign-in information.
 - **Notifications:** manage supported in-app notification preferences.

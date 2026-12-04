@@ -21,7 +21,7 @@ function getContentType(post) {
   return normalizeFavoriteItemType(post.type)
 }
 
-export default function ProfileFeedActions({ post, userId, onRepost, postActionMenuProps = {} }) {
+export default function ProfileFeedActions({ post, userId, onRepost, postActionMenuProps = {}, profileStyle = false }) {
   const router = useRouter()
   const contentType = getContentType(post)
   const contentId = post.original_content_id || (post.isRepost ? post.original_post?.id : post.id)
@@ -84,6 +84,7 @@ export default function ProfileFeedActions({ post, userId, onRepost, postActionM
       originalPost={{ ...post, id: contentId }}
       shareUrl={post.href}
       heartOnly
+      profileStyle={profileStyle}
       postActionMenuProps={{
         ...postActionMenuProps,
         reportItemTable,

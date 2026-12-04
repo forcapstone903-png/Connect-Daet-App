@@ -30,11 +30,13 @@ import { invalidateCachePrefix } from '@/lib/cache'
 import { getStoryRecommendationCategories } from '@/lib/userInterests'
 import { getAuthorDisplayName } from '@/lib/userSocialDisplay'
 import { normalizeStaffRole } from '@/lib/staffRoles.mjs'
+import { notifyToast } from '@/lib/toast.mjs'
 import Reactions from '@/app/(subsystems)/info/components/user/Reactions'
 import MentionText from '@/app/(subsystems)/info/components/user/MentionText'
 import MentionsAutoSuggest from '@/app/(subsystems)/info/components/user/MentionsAutoSuggest'
 import SocialActionBar from '@/app/(subsystems)/info/components/user/SocialActionBar'
 import PostMediaCarousel from '@/app/(subsystems)/info/components/user/PostMediaCarousel'
+import BlogReadingProgress from '@/app/(subsystems)/info/components/user/BlogReadingProgress'
 import UserTopHeader from '@/app/(subsystems)/info/components/user/UserTopHeader'
 import { getPostImages } from '@/lib/postMedia'
 
@@ -637,6 +639,16 @@ export default function BlogDetailPage() {
         })
         const payload = await response.json().catch(() => ({}))
         if (!response.ok || !payload.success) throw new Error(payload.message || 'Unable to submit your reply.')
+        if (payload.pendingApproval) {
+          notifyToast(payload.message || 'Your reply is awaiting moderator approval.', 'warning')
+          setReplyMap((prev) => {
+            const next = { ...prev }
+            delete next[parentId]
+            return next
+          })
+          setReplyMentionRefs((prev) => ({ ...prev, [parentId]: [] }))
+          return
+        }
         const data = payload.comment
 
         const replyMentionData = (replyMentionRefs[parentId] || [])
@@ -676,6 +688,12 @@ export default function BlogDetailPage() {
         })
         const payload = await response.json().catch(() => ({}))
         if (!response.ok || !payload.success) throw new Error(payload.message || 'Unable to submit your comment.')
+        if (payload.pendingApproval) {
+          notifyToast(payload.message || 'Your comment is awaiting moderator approval.', 'warning')
+          setCommentContent('')
+          setReplyMentionRefs((prev) => ({ ...prev, root: [] }))
+          return
+        }
         const data = payload.comment
 
         trackUserActivity({
@@ -696,7 +714,7 @@ export default function BlogDetailPage() {
           blog_id: blogId,
           user_id: userId,
           content,
-          status: 'approved',
+          status: data?.status || 'pending',
           created_at: new Date().toISOString(),
           likes: 0,
           replies: [],
@@ -714,9 +732,9 @@ export default function BlogDetailPage() {
         setComments((prev) => [createdComment, ...prev])
         setCommentContent('')
         setReplyMentionRefs((prev) => ({ ...prev, root: [] }))
-        const nextCommentCount = (blog.comments_count || 0) + 1
-        await supabase.from('info_blogs').update({ comments_count: nextCommentCount }).eq('id', blogId)
-        setBlog((prev) => ({ ...prev, comments_count: nextCommentCount }))
+        if (createdComment.status === 'approved') {
+          setBlog((prev) => ({ ...prev, comments_count: (prev.comments_count || 0) + 1 }))
+        }
       }
     } catch (error) {
       console.error('Error submitting comment:', error)
@@ -763,12 +781,23 @@ export default function BlogDetailPage() {
       } else {
         const { error } = await supabase
           .from('info_comments')
-          .update({ content })
+          .update({
+            content,
+            status: ['admin', 'moderator'].includes(normalizeStaffRole(userRole))
+              ? comment.status
+              : 'pending',
+          })
           .eq('id', comment.id)
           .eq('user_id', userId)
         if (error) throw error
         setComments((prev) => prev.map((c) => c.id === comment.id
-          ? { ...c, content }
+          ? {
+              ...c,
+              content,
+              status: ['admin', 'moderator'].includes(normalizeStaffRole(userRole))
+                ? c.status
+                : 'pending',
+            }
           : { ...c, replies: (c.replies || []).map((reply) => reply.id === comment.id ? { ...reply, content } : reply) }))
       }
       setEditingCommentId(null)
@@ -873,6 +902,11 @@ export default function BlogDetailPage() {
           </div>
           <div className="mt-1 flex items-center gap-2 text-xs text-slate-500">
             <span>{comment.created_at ? new Date(comment.created_at).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'Recently'}</span>
+            {comment.status === 'pending' && String(comment.user_id) === String(userId) && (
+              <span className="rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 font-semibold text-amber-700">
+                Awaiting approval
+              </span>
+            )}
             {comment.status === 'rejected' && (
               <span className="rounded-full bg-amber-50 px-2 py-0.5 font-semibold text-amber-700 border border-amber-200">
                 Not visible to others
@@ -911,7 +945,7 @@ export default function BlogDetailPage() {
                       <Pencil className="h-3.5 w-3.5" /> Edit
                     </button>
                   )}
-                  {(comment.local ? userId === comment.user_id : (isAdmin || userId === articleAuthorId)) && (
+                  {(comment.local ? userId === comment.user_id : (isAdmin || userId === articleAuthorId || userId === comment.user_id)) && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1306,14 +1340,16 @@ export default function BlogDetailPage() {
             ))}
           </div>
 
-          <div className="medium-article-reading mt-6 space-y-5 leading-relaxed text-slate-700">
-            {blog.content && (
-              <div
-                className="medium-article-content prose prose-sm max-w-none"
-                dangerouslySetInnerHTML={{ __html: sanitizeRichText(blog.content).replace(/\n/g, '<br />') }}
-              />
-            )}
-          </div>
+          {blog.content && (
+            <BlogReadingProgress blogId={blog.id} userId={isPubliclyPublished ? userId : null}>
+              <div className="medium-article-reading mt-6 space-y-5 leading-relaxed text-slate-700">
+                <div
+                  className="medium-article-content prose prose-sm max-w-none"
+                  dangerouslySetInnerHTML={{ __html: sanitizeRichText(blog.content).replace(/\n/g, '<br />') }}
+                />
+              </div>
+            </BlogReadingProgress>
+          )}
 
         </article>
 

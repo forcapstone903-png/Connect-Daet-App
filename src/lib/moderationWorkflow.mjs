@@ -75,14 +75,14 @@ export function scoreModerationSignals(signals = {}) {
   }
 }
 
-export function getAutoPublishEligibility({ risk, history, policy }) {
+export function getAutoPublishEligibility({ risk, history, policy, trustedAccount = false }) {
   const requirements = {
     enabled: policy?.enabled === true,
     lowRisk: risk?.level === 'low' && Number(risk.score) < 30,
     noCriticalSignals: !risk?.criticalViolation,
     allChecksPassed: risk?.checksPassed === true,
-    accountAge: Number(history?.accountAgeDays) >= Number(policy?.minAccountAgeDays ?? 7),
-    approvedPosts: Number(history?.approvedPosts) >= Number(policy?.minApprovedPosts ?? 3),
+    accountAge: trustedAccount || Number(history?.accountAgeDays) >= Number(policy?.minAccountAgeDays ?? 7),
+    approvedPosts: trustedAccount || Number(history?.approvedPosts) >= Number(policy?.minApprovedPosts ?? 3),
     rejectionLimit: Number(history?.rejectedPosts) <= Number(policy?.maxRejectedPosts ?? 0),
     violationLimit: Number(history?.violations) <= Number(policy?.maxViolations ?? 0),
     postingRate: Number(history?.recentSubmissions) <= Number(policy?.maxRecentSubmissions ?? 2),

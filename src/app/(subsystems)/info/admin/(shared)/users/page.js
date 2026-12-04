@@ -3,6 +3,7 @@
 
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link'
 import { ClipboardList, Heart, Scale, Star, Trash2, XCircle } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import AdminAvatar from '@/app/(subsystems)/info/components/admin/AdminAvatar';
@@ -84,6 +85,8 @@ export default function ManageUsersPage() {
 
   const [pointsAdjust, setPointsAdjust] = useState({ amount: '', reason: '', mode: 'add' });
   const [toastMessage, setToastMessage] = useState(null);
+  const canManageUsers = hasPermission(adminUser?.role || adminUser?.user_type, 'users.manage', adminUser?.perms);
+  const canReviewAccounts = hasPermission(adminUser?.role || adminUser?.user_type, 'moderation.manage', adminUser?.perms);
 
   const showToast = useCallback((message, isError = false) => {
     setToastMessage(null);
@@ -284,20 +287,28 @@ export default function ManageUsersPage() {
 
   const moderatePost = async (newStatus) => {
     if (!selectedPost) return;
+    const reason = moderationNotes.trim()
+    if (!reason) {
+      showToast('A moderation reason is required.', true)
+      return
+    }
     
     setSaving(true);
     try {
-      const { error } = await supabase
-        .from('info_user_posts')
-        .update({
-          status: newStatus,
-          moderated_by: adminUser?.id,
-          moderated_at: new Date().toISOString(),
-          moderation_notes: moderationNotes || null
-        })
-        .eq('id', selectedPost.id);
-      
-      if (error) throw error;
+      const response = await fetch('/info/api/admin/moderation', {
+        method: 'PATCH',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'review-submission',
+          submissionId: selectedPost.id,
+          tableName: 'info_user_posts',
+          decision: newStatus === 'approved' ? 'approve' : 'reject',
+          reason,
+        }),
+      })
+      const result = await response.json().catch(() => ({}))
+      if (!response.ok || !result.success) throw new Error(result.message || 'Unable to save the moderation decision.')
       
       showToast(`Post ${newStatus} successfully!`);
       setShowModerateModal(false);
@@ -604,7 +615,7 @@ export default function ManageUsersPage() {
   return (
     <div className="min-h-screen bg-gray-50">
 
-      <AdminSidebar user={adminUser} roleLabel="Administrator" onLogout={handleLogout} />
+      <AdminSidebar user={adminUser} roleLabel={getAdminRoleLabel(adminUser?.role || adminUser?.user_type)} onLogout={handleLogout} />
 
       {/* Main Content */}
       <div style={{ marginLeft: 'var(--admin-sidebar-width)' }} className="admin-page">
@@ -612,12 +623,14 @@ export default function ManageUsersPage() {
         <AdminPageHeader
           eyebrow="Community"
           title="Manage users"
-          description="View, create, and manage all registered users, their roles, and the content they publish."
+          description={canManageUsers
+            ? 'View and manage registered users, roles, and account details.'
+            : 'Review registered accounts and their activity. Account management is administrator-only.'}
           icon="users"
           actions={
             <>
-              <AdminButton icon="downloads" onClick={exportUsersToCSV}>Export CSV</AdminButton>
-              <AdminButton variant="primary" icon="plus" onClick={openCreateModal}>Add new user</AdminButton>
+              {canManageUsers ? <AdminButton icon="downloads" onClick={exportUsersToCSV}>Export CSV</AdminButton> : null}
+              {canManageUsers ? <AdminButton variant="primary" icon="plus" onClick={openCreateModal}>Add new user</AdminButton> : null}
             </>
           }
         />
@@ -736,13 +749,19 @@ export default function ManageUsersPage() {
                         </span>
                       </td>
                       <td className="px-4 py-3">
-                        <AccountStatusSelect
-                          key={`${u.id}-${u.status}`}
-                          account={u}
-                          continueHref={(account, requestedStatus) => (
-                            `/info/admin/account-oversight?userId=${encodeURIComponent(account.id)}&requestedStatus=${encodeURIComponent(requestedStatus)}`
-                          )}
-                        />
+                        {canManageUsers ? (
+                          <AccountStatusSelect
+                            key={`${u.id}-${u.status}`}
+                            account={u}
+                            continueHref={(account, requestedStatus) => (
+                              `/info/admin/account-oversight?userId=${encodeURIComponent(account.id)}&requestedStatus=${encodeURIComponent(requestedStatus)}`
+                            )}
+                          />
+                        ) : (
+                          <span className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium capitalize text-slate-700">
+                            {formatStatusLabel(u.status || 'unknown')}
+                          </span>
+                        )}
                         {u.status === 'pending_deletion' && u.deletion_scheduled_for ? (
                           <p className="mt-1 text-[11px] text-orange-700">
                             Permanently deleted after {formatDateTime(u.deletion_scheduled_for)}
@@ -766,17 +785,21 @@ export default function ManageUsersPage() {
                             title="View Activity (Posts, Feedback, Ratings)"
                             className="p-1.5 rounded-lg hover:bg-purple-50 text-purple-600 transition-colors text-sm"
                           ><ClipboardList className="h-4 w-4" aria-hidden="true" /></button>
-                          <button
-                            onClick={() => openPointsModal(u)}
-                            title="Adjust Points"
-                            className="p-1.5 rounded-lg hover:bg-yellow-50 text-yellow-600 transition-colors text-sm"
-                          ><Star className="h-4 w-4" aria-hidden="true" /></button>
-                          <button
-                            onClick={() => openEditModal(u)}
-                            title="Edit User"
-                            className="p-1.5 rounded-lg hover:bg-blue-50 text-blue-600 transition-colors text-sm"
-                          ><Icon name="edit" className="w-4 h-4" /></button>
-                          {u.status !== 'pending_deletion' && !['admin', 'administrator', 'tourism_officer', 'moderator'].includes(String(u.user_type).toLowerCase()) ? (
+                          {canManageUsers ? (
+                            <>
+                              <button
+                                onClick={() => openPointsModal(u)}
+                                title="Adjust Points"
+                                className="p-1.5 rounded-lg hover:bg-yellow-50 text-yellow-600 transition-colors text-sm"
+                              ><Star className="h-4 w-4" aria-hidden="true" /></button>
+                              <button
+                                onClick={() => openEditModal(u)}
+                                title="Edit User"
+                                className="p-1.5 rounded-lg hover:bg-blue-50 text-blue-600 transition-colors text-sm"
+                              ><Icon name="edit" className="w-4 h-4" /></button>
+                            </>
+                          ) : null}
+                          {canManageUsers && u.status !== 'pending_deletion' && !['admin', 'administrator', 'tourism_officer', 'moderator'].includes(String(u.user_type).toLowerCase()) ? (
                             <button
                               onClick={() => openDeleteModal(u)}
                               title="Schedule account deletion"
@@ -817,7 +840,18 @@ export default function ManageUsersPage() {
                   <p className="text-xs text-gray-500">{selectedUser.full_name} · {selectedUser.email}</p>
                 </div>
               </div>
-              <button onClick={closeAllModals} className="text-gray-400 hover:text-gray-600 text-xl">✕</button>
+              <div className="flex items-center gap-3">
+                {canReviewAccounts ? (
+                  <Link
+                    href={`/info/admin/account-oversight?userId=${encodeURIComponent(selectedUser.id)}&review=1`}
+                    onClick={closeAllModals}
+                    className="text-xs font-semibold text-emerald-700 underline"
+                  >
+                    Open Account Review
+                  </Link>
+                ) : null}
+                <button onClick={closeAllModals} className="text-gray-400 hover:text-gray-600 text-xl">✕</button>
+              </div>
             </div>
 
             <div className="flex border-b border-gray-200 px-5 flex-shrink-0">
@@ -870,7 +904,7 @@ export default function ManageUsersPage() {
                                 <span className="text-xs text-gray-400">{post.post_type}</span>
                               </div>
                               <div className="flex gap-1">
-                                {post.status !== 'approved' && post.status !== 'rejected' && (
+                                {['pending', 'flagged'].includes(post.status) && (
                                   <button
                                     onClick={() => openModerateModal(post)}
                                     className="p-1.5 rounded-lg hover:bg-purple-50 text-purple-600 text-sm"
@@ -1001,7 +1035,9 @@ export default function ManageUsersPage() {
                 onChange={e => setModerationNotes(e.target.value)}
                 className="w-full px-3 py-2 border border-gray-300 rounded-2xl text-sm focus:ring-2 focus:ring-purple-500 focus:outline-none text-gray-800"
                 rows="3"
-                placeholder="Explain your decision (optional but recommended)"
+                placeholder="Explain your decision"
+                maxLength={1000}
+                required
               />
             </div>
 
@@ -1014,14 +1050,14 @@ export default function ManageUsersPage() {
               </button>
               <button
                 onClick={() => moderatePost('approved')}
-                disabled={saving}
+                disabled={saving || !moderationNotes.trim()}
                 className="flex-1 px-4 py-2 bg-green-500 text-white rounded-full text-sm hover:bg-green-600 disabled:opacity-50"
               >
                 <Icon name="check" className="w-4 h-4 inline-block mr-1" /> Approve
               </button>
               <button
                 onClick={() => moderatePost('rejected')}
-                disabled={saving}
+                disabled={saving || !moderationNotes.trim()}
                 className="flex-1 px-4 py-2 bg-red-500 text-white rounded-full text-sm hover:bg-red-600 disabled:opacity-50"
               >
                 <XCircle className="mr-1 inline-block h-4 w-4" aria-hidden="true" /> Reject

@@ -5,7 +5,6 @@ import Link from 'next/link'
 import { Bell } from 'lucide-react'
 import AdminShell from '@/app/(subsystems)/info/components/admin/AdminShell'
 import AdminPanel from '@/app/(subsystems)/info/components/admin/AdminPanel'
-import AdminStatCard, { AdminStatGrid } from '@/app/(subsystems)/info/components/admin/AdminStatCard'
 import AdminButton from '@/app/(subsystems)/info/components/admin/AdminButton'
 
 async function readJson(url) {
@@ -31,15 +30,14 @@ function getDashboardSummary(blogs, moderation) {
 
   return {
     pendingBlogs: count(blogs.stats?.pendingApprovals),
-    pendingPosts: count(stats.pendingPosts),
     pendingForumTopics: count(stats.pendingForumTopics),
     pendingReports: count(stats.pendingReports),
     pendingAppeals: count(stats.pendingAppeals),
-    flaggedPosts: count(stats.flaggedPosts),
     openInquiries,
     receivedReports: count(stats.receivedReports),
     resolvedReports: count(stats.resolvedReports),
     activeBans: count(stats.activeBans),
+    recentActivity: Array.isArray(moderation.recentActivity) ? moderation.recentActivity : [],
   }
 }
 
@@ -48,9 +46,9 @@ function WorkloadChart({ items, loading }) {
 
   if (loading) {
     return (
-      <ul className="space-y-4" aria-label="Loading moderation workload">
+      <ul className="min-w-0 space-y-4" aria-label="Loading moderation workload">
         {[0, 1, 2, 3, 4].map((item) => (
-          <li key={item} className="space-y-2">
+          <li key={item} className="min-w-0 space-y-2">
             <div className="flex justify-between gap-3">
               <span className="h-4 w-2/5 animate-pulse rounded-full bg-slate-100" />
               <span className="h-4 w-8 animate-pulse rounded-full bg-slate-100" />
@@ -161,21 +159,17 @@ export default function ModeratorDashboard() {
 
   const workloadItems = summary ? [
     { label: 'Blog approvals', value: summary.pendingBlogs, color: 'bg-orange-500' },
-    { label: 'Community posts', value: summary.pendingPosts, color: 'bg-blue-500' },
     { label: 'Forum topics', value: summary.pendingForumTopics, color: 'bg-violet-500' },
     { label: 'Open reports', value: summary.pendingReports, color: 'bg-red-500' },
     { label: 'Restriction appeals', value: summary.pendingAppeals, color: 'bg-amber-500' },
     { label: 'Inquiries', value: summary.openInquiries, color: 'bg-emerald-500' },
-    { label: 'Flagged posts', value: summary.flaggedPosts, color: 'bg-fuchsia-500' },
   ] : []
   const actionItems = summary ? [
     { label: 'Blog approvals', description: 'Review submitted blog posts', count: summary.pendingBlogs, href: '/info/admin/blogs?status=pending' },
-    { label: 'Community posts', description: 'Review pending community posts', count: summary.pendingPosts, href: '/info/admin/post-moderation' },
-    { label: 'Forum submissions', description: 'Review pending forum topics', count: summary.pendingForumTopics, href: '/info/admin/forum-submissions' },
-    { label: 'Open reports', description: 'Review reports submitted by community members', count: summary.pendingReports, href: '/info/admin/moderation' },
-    { label: 'Restriction appeals', description: 'Review appeals from restricted accounts', count: summary.pendingAppeals, href: '/info/admin/moderation' },
+    { label: 'Forum submissions', description: 'Review pending forum topics', count: summary.pendingForumTopics, href: '/info/admin/forum?status=pending' },
+    { label: 'Open reports', description: 'Review reports submitted by community members', count: summary.pendingReports, href: '/info/admin/moderation?tab=reports' },
+    { label: 'Restriction appeals', description: 'Review appeals from restricted accounts', count: summary.pendingAppeals, href: '/info/admin/moderation?tab=appeals' },
     { label: 'Inquiries needing a reply', description: 'Respond to open and in-progress inquiries', count: summary.openInquiries, href: '/info/admin/inquiry-forum' },
-    { label: 'Flagged posts', description: 'Inspect posts flagged by moderation rules', count: summary.flaggedPosts, href: '/info/admin/post-moderation' },
   ].filter((item) => item.count > 0) : []
 
   return (
@@ -190,8 +184,8 @@ export default function ModeratorDashboard() {
           <Link
             href="/info/admin/moderation/notifications"
             className="relative inline-flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 shadow-sm transition hover:border-sky-300 hover:bg-sky-50"
-            aria-label={`Post notifications${unreadNotifications ? `, ${unreadNotifications} unread` : ''}`}
-            title="Post notifications"
+            aria-label={`Notifications${unreadNotifications ? `, ${unreadNotifications} unread` : ''}`}
+            title="Notifications"
           >
             <Bell className="h-5 w-5" aria-hidden="true" />
             {unreadNotifications > 0 ? (
@@ -216,16 +210,6 @@ export default function ModeratorDashboard() {
           </div>
         ) : null}
 
-        <AdminStatGrid columns={3}>
-          <AdminStatCard label="Pending blog approvals" value={summary ? formatNumber(summary.pendingBlogs) : undefined} icon="blog" tone="warning" loading={loading} href="/info/admin/blogs?status=pending" />
-          <AdminStatCard label="Pending community posts" value={summary ? formatNumber(summary.pendingPosts) : undefined} icon="community" tone="info" loading={loading} href="/info/admin/post-moderation" />
-          <AdminStatCard label="Pending forum submissions" value={summary ? formatNumber(summary.pendingForumTopics) : undefined} icon="forum" tone="violet" loading={loading} href="/info/admin/forum-submissions" />
-          <AdminStatCard label="Open reports" value={summary ? formatNumber(summary.pendingReports) : undefined} icon="moderation" tone="danger" loading={loading} href="/info/admin/moderation" />
-          <AdminStatCard label="Pending appeals" value={summary ? formatNumber(summary.pendingAppeals) : undefined} icon="users" tone="warning" loading={loading} href="/info/admin/moderation" />
-          <AdminStatCard label="Open inquiries" value={summary ? formatNumber(summary.openInquiries) : undefined} icon="feedback" tone="success" loading={loading} href="/info/admin/inquiry-forum" />
-          <AdminStatCard label="Flagged posts" value={summary ? formatNumber(summary.flaggedPosts) : undefined} icon="moderation" tone="violet" loading={loading} href="/info/admin/post-moderation" />
-        </AdminStatGrid>
-
         <div className="grid gap-5 xl:grid-cols-[minmax(0,1.1fr)_minmax(20rem,0.9fr)]">
           <AdminPanel
             title="Moderation workload"
@@ -241,9 +225,9 @@ export default function ModeratorDashboard() {
             className="min-w-0"
           >
             {loading || !summary ? (
-              <ul className="space-y-2" aria-label="Loading action queues">
+              <ul className="min-w-0 space-y-2" aria-label="Loading action queues">
                 {[0, 1, 2, 3].map((item) => (
-                  <li key={item} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-3">
+                  <li key={item} className="flex min-w-0 items-center justify-between gap-3 overflow-hidden rounded-xl border border-slate-200 p-3">
                     <span className="min-w-0 flex-1 space-y-2">
                       <span className="block h-4 w-2/5 animate-pulse rounded-full bg-slate-100" />
                       <span className="block h-3 w-3/4 animate-pulse rounded-full bg-slate-100" />
@@ -264,9 +248,6 @@ export default function ModeratorDashboard() {
                         <span className="block text-sm font-semibold text-slate-800 dark:text-slate-100">{item.label}</span>
                         <span className="mt-0.5 block text-xs text-slate-500 dark:text-slate-400">{item.description}</span>
                       </span>
-                      <span className="shrink-0 rounded-full bg-sky-100 px-2.5 py-1 text-sm font-bold tabular-nums text-sky-800 dark:bg-sky-900/50 dark:text-sky-200">
-                        {formatNumber(item.count)}
-                      </span>
                     </Link>
                   </li>
                 ))}
@@ -278,6 +259,38 @@ export default function ModeratorDashboard() {
             )}
           </AdminPanel>
         </div>
+
+        <AdminPanel
+          title="Recent moderation activity"
+          description="Latest recorded moderation decisions and restriction changes."
+          actions={(
+            <Link href="/info/admin/moderation?tab=history" className="text-sm font-semibold text-sky-700 hover:underline">
+              View history
+            </Link>
+          )}
+        >
+          {loading && !summary ? (
+            <p className="text-sm text-slate-500" role="status">Loading recent activity...</p>
+          ) : summary?.recentActivity.length ? (
+            <ul className="divide-y divide-slate-100 dark:divide-slate-700">
+              {summary.recentActivity.map((entry) => (
+                <li key={entry.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+                  <span className="text-sm font-medium text-slate-800 dark:text-slate-100">
+                    {String(entry.action || 'Moderation update').replaceAll('-', ' ')}
+                    <span className="font-normal text-slate-500">
+                      {' '}· {entry.actor?.full_name || entry.actor?.username || 'Staff member'}
+                    </span>
+                  </span>
+                  <time className="text-xs text-slate-500" dateTime={entry.created_at}>
+                    {new Date(entry.created_at).toLocaleString()}
+                  </time>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-slate-500">No recent moderation activity is recorded.</p>
+          )}
+        </AdminPanel>
 
         {summary ? (
           <p className="text-xs text-slate-500">

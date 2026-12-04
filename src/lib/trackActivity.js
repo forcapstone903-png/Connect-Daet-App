@@ -139,7 +139,11 @@ async function trackUserActivity({
     }
 
     try {
-      return await response.json()
+      const result = await response.json()
+      if (result?.success && activityType === 'share_content' && typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('daet-feed-refresh'))
+      }
+      return result
     } catch {
       return { success: false }
     }

@@ -152,6 +152,11 @@ export async function POST(request) {
             ? 'Uploaded media could not be verified as stored; administrator review is required.'
             : '',
         })
+        if (moderation?.completed && !moderation.auto_published) {
+          moderationWarning = moderation.moderation_reason
+            ? `Your story remains unpublished for review: ${moderation.moderation_reason}`
+            : 'Your story is saved and awaiting administrator review.'
+        }
         if (moderation.auto_published && moderation.created_by) {
           await notifyFollowers(adminSupabase, {
             authorId: moderation.created_by,

@@ -21,7 +21,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Image from 'next/image'
-import { Bell, Check, ChevronDown, ChevronLeft, CircleHelp, Eye, Languages, LockKeyhole, ShieldCheck, Sun, UserRound, UserRoundCog, Sparkles } from 'lucide-react'
+import { BadgeCheck, Bell, Check, ChevronDown, ChevronLeft, CircleHelp, Eye, Languages, LockKeyhole, ShieldCheck, Sun, UserRound, UserRoundCog, Sparkles } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { getStoredSessionObject } from '@/lib/authCookies'
 import { performLogout } from '@/lib/clientLogout'
@@ -52,9 +52,11 @@ import SecuritySection from './_components/SecuritySection'
 import DataStorageSection from './_components/DataStorageSection'
 import LegalSection from './_components/LegalSection'
 import InterestsSection from './_components/InterestsSection'
+import VerificationApplicationSection from './_components/VerificationApplicationSection'
 
 const TABS = [
   { id: 'profile', label: 'Profile Information', description: 'Personal details and public profile', icon: UserRound },
+  { id: 'verification', label: 'Verification', description: 'Complete checks for trusted posting', icon: BadgeCheck },
   { id: 'interests', label: 'Interests', description: 'Personalized content recommendations', icon: Sparkles },
   { id: 'security', label: 'Security & Authentication', description: 'Password, sign-ins, and sessions', icon: ShieldCheck },
   { id: 'notifications', label: 'Notifications', description: 'In-app and device notification preferences', icon: Bell },
@@ -96,6 +98,7 @@ export default function UserSettingsPage() {
   const [exportPending, setExportPending] = useState(false)
   const [resetPending, setResetPending] = useState(false)
   const [signOutPending, setSignOutPending] = useState(false)
+
   const [accountLifecycle, setAccountLifecycle] = useState(null)
   const [accountActionPending, setAccountActionPending] = useState(false)
   const [confirmAction, setConfirmAction] = useState(null)
@@ -529,6 +532,7 @@ export default function UserSettingsPage() {
               {activeTab === 'profile' ? (
                 <ProfileInformationSection profile={profileIdentity} email={email} />
               ) : null}
+              {activeTab === 'verification' ? <VerificationApplicationSection /> : null}
               {activeTab === 'interests' ? <InterestsSection userId={userId} /> : null}
               {activeTab === 'security' ? (
                 <SecuritySection

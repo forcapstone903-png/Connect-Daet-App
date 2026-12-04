@@ -17,7 +17,7 @@ export const ACCOUNT_STATUS_OPTIONS = ['active', 'pending', 'suspended', 'banned
 export const ACCOUNT_STATUS_DESCRIPTIONS = {
   active: 'Full access to permitted user features, including browsing destinations, creating posts, commenting, reacting, joining discussions, and submitting feedback.',
   pending: 'Limited access while the account is awaiting verification or approval. Cannot create posts, comment, or participate in restricted community activities.',
-  suspended: 'Temporarily restricted from accessing community features due to a moderation decision. Cannot create posts, comment, react, or participate in discussions until suspension expires or is lifted.',
+  suspended: 'View-only until the suspension expires or is lifted. The user can browse content and submit an appeal, but cannot post, comment, react, message, follow, or change account settings.',
   banned: 'Permanently prohibited from using the account to access community features. Cannot log in or participate in the platform unless an authorized administrator reverses the ban.',
 }
 

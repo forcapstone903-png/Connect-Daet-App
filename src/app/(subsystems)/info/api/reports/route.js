@@ -3,24 +3,14 @@ import { NextResponse } from 'next/server'
 import { getServerSession } from '@/lib/serverAuth'
 import { clientIp, consumeRateLimit } from '@/lib/rateLimit'
 import { notifyAdministrators, notifyModerators } from '@/lib/adminNotifications'
+import {
+  buildReportedContentSnapshot,
+  getReportedContentContextSource,
+  getReportableContentSource,
+} from '@/lib/reportedContentEvidence.mjs'
 
 export const dynamic = 'force-dynamic'
 export const runtime = 'nodejs'
-
-const REPORTED_TABLES = {
-  content_comments: 'user_id',
-  info_comments: 'user_id',
-  forum_replies: 'user_id',
-  forum_threads: 'created_by',
-  info_blogs: 'created_by',
-  info_events: 'created_by',
-  info_user_posts: 'user_id',
-  info_announcements: 'created_by',
-  info_tourist_spots: 'created_by',
-  attraction_ratings: 'user_id',
-  reposts: 'user_id',
-  info_users: 'id',
-}
 
 function getAdminClient() {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim()
@@ -35,6 +25,11 @@ function respond(body, status = 200) {
     status,
     headers: { 'Cache-Control': 'private, no-store, no-cache, must-revalidate' },
   })
+}
+
+function isMissingOptionalColumn(error) {
+  return ['42703', 'PGRST204'].includes(error?.code)
+    || /column .* does not exist|could not find the .* column/i.test(error?.message || '')
 }
 
 export async function POST(request) {
@@ -55,26 +50,56 @@ export async function POST(request) {
     return respond({ success: false, message: 'A report reason is required.' }, 400)
   }
   const tableName = String(body?.itemTable || '')
-  const ownerColumn = REPORTED_TABLES[tableName]
+  const source = getReportableContentSource(tableName)
   const itemId = String(body?.itemId || '').trim()
   const reason = String(body?.reason || '').trim()
   const description = String(body?.description || '').trim()
-  if (!ownerColumn || !itemId || !reason || reason.length > 120 || description.length > 2000) {
+  if (!source || !itemId || !reason || reason.length > 120 || description.length > 2000) {
     return respond({ success: false, message: 'Provide a valid report reason and content item.' }, 400)
   }
 
-  const { data: item, error: itemError } = await client
+  let itemResult = await client
     .from(tableName)
-    .select(ownerColumn)
+    .select(source.select)
     .eq('id', itemId)
     .maybeSingle()
+  if (itemResult.error && source.fallbackSelect && isMissingOptionalColumn(itemResult.error)) {
+    itemResult = await client
+      .from(tableName)
+      .select(source.fallbackSelect)
+      .eq('id', itemId)
+      .maybeSingle()
+  }
+  const { data: item, error: itemError } = itemResult
   if (itemError) {
     console.error('Report target lookup failed:', itemError.message)
     return respond({ success: false, message: 'Unable to verify the reported content.' }, 500)
   }
   if (!item) return respond({ success: false, message: 'The reported content could not be found.' }, 404)
-  const reportedUserId = item[ownerColumn] || null
+  const reportedUserId = item[source.authorColumn] || null
   if (reportedUserId === reporterId) return respond({ success: false, message: 'You cannot report your own content.' }, 400)
+
+  const contextSource = getReportedContentContextSource(tableName, item)
+  let contextItem = null
+  if (contextSource) {
+    const contextConfig = getReportableContentSource(contextSource.tableName)
+    const { data, error } = await client
+      .from(contextSource.tableName)
+      .select(contextConfig.select)
+      .eq('id', contextSource.itemId)
+      .maybeSingle()
+    if (error) {
+      console.error('Reported content context lookup failed:', error.message)
+      return respond({ success: false, message: 'Unable to preserve the reported content context.' }, 500)
+    }
+    contextItem = data
+  }
+
+  const snapshotCapturedAt = new Date().toISOString()
+  const contentSnapshot = buildReportedContentSnapshot(tableName, item, snapshotCapturedAt, contextItem)
+  if (!contentSnapshot) {
+    return respond({ success: false, message: 'Unable to preserve the reported content.' }, 500)
+  }
   const reportType = tableName === 'info_users'
     ? 'account'
     : String(body?.reportType || 'content').trim().slice(0, 60)
@@ -88,6 +113,8 @@ export async function POST(request) {
     reported_user_id: reportedUserId,
     reported_item_id: itemId,
     reported_item_table: tableName,
+    content_snapshot: contentSnapshot,
+    snapshot_captured_at: snapshotCapturedAt,
     status: 'pending',
   }).select('id').single()
   if (error) {

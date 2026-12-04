@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronUp, ClipboardCopy, CornerDownRight, EyeOff, Flag, LoaderCircle, MessageSquare, MoreHorizontal, Pin, Search, SendHorizontal, SortDesc, X } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { trackUserActivity } from '@/lib/trackActivity'
+import { notifyToast } from '@/lib/toast.mjs'
 import { buildCommentThreads, sortCommentNodes } from '@/lib/commentThreads'
 import { filterValidUuidValues } from '@/lib/uuid'
 import Reactions from './Reactions'
@@ -401,6 +402,11 @@ export default function Comments({
         throw new Error(payload.message || 'Unable to post comment.')
       }
 
+      const heldForReview = ['deleted', 'hidden', 'rejected'].includes(payload.comment?.status)
+      if (heldForReview) {
+        notifyToast(payload.message || 'Your comment was hidden and sent to moderators for review.', 'warning')
+      }
+
       setBody('')
       setMentionRefs([])
       setReplyTo(null)
@@ -417,7 +423,7 @@ export default function Comments({
             },
           }
         : null
-      if (createdComment) {
+      if (createdComment && !heldForReview) {
         setComments((previous) => {
           if (previous.some((comment) => comment.id === createdComment.id)) return previous
           return sortCommentNodes([...previous, createdComment], 'relevant', userId)
@@ -427,20 +433,21 @@ export default function Comments({
         window.requestAnimationFrame(() => commentBodyRef.current?.scrollTo({ top: 0, behavior: 'smooth' }))
       }
       void loadComments()
-      window.dispatchEvent(new Event('daet-feed-refresh'))
 
-      void trackUserActivity({
-        userId,
-        activityType: 'comment',
-        entityType: contentType,
-        entityId: contentId,
-        description: `Commented on ${contentTitle || contentType}`,
-        metadata: {
-          contentTitle: contentTitle || '',
-          body: commentBody,
-          recipientUserId: null,
-        },
-      })
+      if (!heldForReview) {
+        void trackUserActivity({
+          userId,
+          activityType: 'comment',
+          entityType: contentType,
+          entityId: contentId,
+          description: `Commented on ${contentTitle || contentType}`,
+          metadata: {
+            contentTitle: contentTitle || '',
+            body: commentBody,
+            recipientUserId: null,
+          },
+        }).finally(() => window.dispatchEvent(new Event('daet-feed-refresh')))
+      }
     } catch (err) {
       console.error('Failed to post comment:', err)
       alert(err?.message || 'Failed to post comment. Please try again.')
@@ -509,7 +516,7 @@ export default function Comments({
     const authorProfileUser = { id: comment.user_id, full_name: authorName, profile_image_url: comment.info_users?.profile_image_url || null }
     const isOwner = userId === comment.user_id
     const isAdmin = normalizeStaffRole(session?.role) === 'admin'
-    const canDelete = Boolean(userId && (isAdmin || userId === contentOwnerId))
+    const canDelete = Boolean(userId && (isAdmin || isOwner || userId === contentOwnerId))
     const canPin = userId && contentOwnerId && userId === contentOwnerId
     const replyCount = countNestedReplies(comment)
     const isMenuOpen = openMenuId === comment.id

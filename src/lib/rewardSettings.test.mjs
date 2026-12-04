@@ -11,6 +11,32 @@ test('reward settings accept supported actions and a valid catalog', () => {
   assert.equal(result.error, undefined)
   assert.equal(result.settings.actions.comment.points, 0.01)
   assert.equal(result.settings.rewards.length, 3)
+  assert.deepEqual(result.settings.blog_reading, {
+    enabled: true,
+    points: 10,
+    completion_percent: 75,
+    daily_limit: 5,
+    section_dwell_seconds: 2,
+  })
+})
+
+test('reward settings backfill reading defaults for saved configurations', () => {
+  const legacySettings = structuredClone(DEFAULT_REWARD_SETTINGS)
+  delete legacySettings.blog_reading
+  assert.deepEqual(
+    validateRewardSettings(legacySettings).settings.blog_reading,
+    DEFAULT_REWARD_SETTINGS.blog_reading
+  )
+})
+
+test('reward settings reject invalid reading thresholds and daily limits', () => {
+  const malformed = structuredClone(DEFAULT_REWARD_SETTINGS)
+  malformed.blog_reading.completion_percent = 101
+  assert.match(validateRewardSettings(malformed).error, /completion percentage/)
+
+  malformed.blog_reading.completion_percent = 75
+  malformed.blog_reading.daily_limit = 0
+  assert.match(validateRewardSettings(malformed).error, /daily blog-reading limit/)
 })
 
 test('reward settings reject unknown or malformed rewards', () => {

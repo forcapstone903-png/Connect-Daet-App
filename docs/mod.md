@@ -13,6 +13,9 @@ Route groups are folder-only Next.js organization. For example, `(moderator)/mod
 
 Scope: all moderator-visible navigation and moderator-accessible routes in the current implementation.
 
+For annotated screenshots and a map of how the moderator features connect, see the [Moderator Console Visual Guide](moderator/visual-guide.md).
+For the screen-by-screen order of outputs, tabs, filters, forms, and buttons, see the [Moderator UI Controls and Outputs](moderator/ui-controls-inventory.md).
+
 ## 1. Access model
 
 - Moderator role: `moderator`
@@ -55,23 +58,13 @@ The moderator now uses a dedicated, queue-first navigation instead of the broad 
 |---|---|---|
 | Moderator Dashboard | `/info/admin/moderator-dashboard` | Moderator workload summary and action queues |
 
-### Work Queue
+### Moderation
 
 | Sidebar item | Route | Details |
 |---|---|---|
 | Pending Blogs | `/info/admin/blogs?status=pending` | Blog submissions waiting for approval; shows a pending badge |
-| Community Posts | `/info/admin/post-moderation` | Pending and flagged community posts |
-| Forum Submissions | `/info/admin/forum-submissions` | Forum topics awaiting approval |
-| Open Reports | `/info/admin/moderation` | Reports, restrictions, and report actions |
-| Suspension Appeals | `/info/admin/suspension-reviews` | Temporary-suspension appeal decisions |
+| Reports & Restrictions | `/info/admin/moderation` | Reports, restrictions, trust/verification, appeals, policies, and history |
 | Inquiries | `/info/admin/inquiry-forum` | Open, in-progress, and answered inquiries |
-
-### Accounts
-
-| Sidebar item | Route | Purpose |
-|---|---|---|
-| Users | `/info/admin/users` | Account directory, search, status filtering, and account activity |
-| Account Oversight | `/info/admin/account-oversight` | Central account review, suspension, ban, public-profile, and moderation-history workflow |
 
 ### Community
 
@@ -80,17 +73,25 @@ The moderator now uses a dedicated, queue-first navigation instead of the broad 
 | Forum | `/info/admin/forum` | Manage community threads, categories, and forum reports |
 | Announcements | `/info/admin/announcement` | Create, schedule, edit, preview, archive, and manage announcements |
 | Community Guidelines | `/info/admin/community-guidelines` | Edit the public guidelines text |
-| Media Library | `/info/admin/file-management` | Search, upload, and remove shared media |
+| Dashboard Spotlight | `/info/admin/dashboard-spotlight` | Select popular places, upcoming events, and approved blogs for the user dashboard carousel |
+
+Forum submissions are reviewed in Forum > Threads by setting the status filter to Pending review. Suspension appeal cases are embedded in Reports & Restrictions > Appeals; neither has a separate moderator sidebar destination.
+
+### Accounts
+
+| Sidebar item | Route | Purpose |
+|---|---|---|
+| Users | `/info/admin/users` | Account directory, search, status filtering, and permitted account activity review |
+| Account Oversight | `/info/admin/account-oversight` | Central account review, suspension, ban, public-profile, and moderation-history workflow |
 
 ### Communication
 
 | Sidebar item | Route | Purpose |
 |---|---|---|
 | Staff Chat | `/info/admin/staff-chat` | Shared staff communication |
-| Notification Inbox | `/info/admin/notifications/inbox` | General staff inbox |
-| Post Notifications | `/info/admin/moderation/notifications` | Staff notifications for newly submitted/reviewable posts; shows unread count |
+| Notifications | `/info/admin/moderation/notifications` | Unified staff notifications with All, Unread, Moderation, and System filters |
 
-### Account
+### Personal
 
 | Sidebar item | Route | Purpose |
 |---|---|---|
@@ -101,84 +102,42 @@ The account page also has direct subroutes:
 - `/info/admin/account/profile`
 - `/info/admin/account/password`
 - `/info/admin/account/sessions`
-- `/info/admin/account/2fa`
 
-These routes are gated by `account.self`.
+The profile, password, and sessions routes redirect to the corresponding account tabs. `/info/admin/account/2fa` redirects to `/info/admin/settings/security`; that destination requires system-management access and is not a Moderator account tab.
 
 ## 3. Dashboard
 
 Route: `/info/admin/moderator-dashboard`
 
-The dashboard loads blog and moderation summaries and refreshes manually or by the page refresh action.
+The dashboard loads blog and moderation summaries, recent audit activity, and refreshes manually or by the page refresh action.
 
 ### Header actions
 
-- Post Notifications link with unread badge
+- Notifications link with unread badge
 - Refresh
 
-### Statistics
+### Queue counts
+
+Shown beside the corresponding workload bars, not as separate statistic cards:
 
 - Pending blog approvals
-- Pending community posts
 - Pending forum submissions
 - Open reports
 - Pending appeals
-- Open inquiries
-- Flagged posts
+- Open and in-progress inquiries
 
 ### Dashboard panels
 
-- **Moderation workload:** blog approvals, community posts, forum topics, open reports, restriction appeals, inquiries and flagged posts
+- **Moderation workload:** blog approvals, forum topics, open reports, restriction appeals, and inquiries
 - **Needs attention:** only non-zero queues, with direct links to the relevant page
-- **Moderation totals:** reports received, reports resolved and active restrictions
+- **Recent moderation activity:** recent audited actions with actor and timestamp
+- Footer totals: reports received, reports resolved and active restrictions
 
-The notification unread count polls every 30 seconds.
+The former duplicate summary cards are removed. The notification unread count polls every 30 seconds.
 
-## 4. Post Moderation
+## 4. Removed Community Posts page
 
-Route: `/info/admin/post-moderation`
-
-This route reuses `/info/admin/moderation/page.js` and is the **Posts** route tab.
-
-### Queue controls
-
-- Filter by post type:
-  - All Types
-  - General Posts
-  - Reviews
-  - Questions
-  - Tips
-  - Photo Shares
-- Bulk approve mode
-- Refresh and automatic state loading
-
-### Sections
-
-1. **Pending Approval**
-   - Author name/email
-   - Submission date
-   - Post type/category
-   - Title
-   - Content preview
-   - Up to three image previews and overflow count
-   - Approve
-   - Reject
-   - View Details
-2. **Flagged for Review**
-   - Automatically matched/reported posts
-   - Approve and remove flag
-   - Delete post
-   - View details
-   - Existing moderation note
-3. **Recently Approved**
-   - Approved posts from the last 30 days
-   - Limited to ten entries in the page preview
-
-### Hidden/modal forms
-
-- **Bulk selection:** checkbox selection and Approve Selected
-- **Reject modal:** rejection reason text
-- **Post details modal:** full post data and approve/reject actions
+The Community Posts moderation screen and its sidebar/dashboard links have been removed. The legacy route `/info/admin/post-moderation` redirects to Reports & Restrictions. The post API and its records are unchanged.
 
 ## 5. Inquiry Forum
 
@@ -211,7 +170,14 @@ Header badges show open inquiry count and average response time.
 
 Route: `/info/admin/moderation`
 
-This route reuses the moderation page and contains five visible tabs.
+This route reuses the moderation page and contains six visible tabs, in this order:
+
+1. Open reports
+2. Restricted accounts
+3. Trust & verification
+4. Appeals
+5. Safety policies
+6. History
 
 ### Open reports tab
 
@@ -249,6 +215,12 @@ Shows:
 - Restricted date
 - Expiry date or permanent status
 - Lift Ban/Lift Suspension
+
+### Trust & verification tab
+
+- Verification applications show the applicant, account status, join date, submitted date, and application reason.
+- Moderators can approve or decline an application and choose whether approval grants trusted auto-publishing, which still follows the other safety checks.
+- Individual account trust can be searched by name/email and paginated. Each account exposes Verified badge and Trusted auto-publishing settings with a Save trust settings action.
 
 ### Appeals tab
 
@@ -337,91 +309,20 @@ Shows moderation audit entries:
   - Warnings
   - Active restriction
 - Deep links:
-  - `?tab=posts` redirects to `/info/admin/post-moderation`
+  - `?tab=posts` redirects to Reports & Restrictions
   - `?tab=inquiries` redirects to `/info/admin/inquiry-forum`
 
-## 7. Account Suspension Reviews
+## 7. Appeals in Reports & Restrictions
 
-Route: `/info/admin/suspension-reviews`
+Suspension-review cases are integrated into `/info/admin/moderation?tab=appeals`; there is no separate moderator sidebar destination. The tab combines suspension-review cases with the existing moderation appeals workflow.
 
-This is the moderator’s separate final review queue for temporary suspensions.
-
-### Summary cards
-
-- Total cases
-- Pending
-- Approved/lifted
-- Rejected/upheld
-- Modified
-- Needs information
-
-### Status filter
-
-- All statuses
-- Pending
-- Needs information
-- Approved
-- Modified
-- Rejected
-- Cancelled
-
-### Case information
-
-Each card includes:
-
-- Case ID and status
-- Account name, email, profile image, type and status
-- Registered date
-- Suspension record ID
-- Suspension reason
-- Original duration and original end date
-- Suspended date
-- Original suspending user or party
-- Linked report reason, item table/ID and description
-- Original moderation rationale
-- Reported content title/body/link
-- User appeal text and submitted date
-- Previous warnings
-- Previous suspension reviews
-- Review history
-- Last reviewing staff member
-
-### Moderator decision form
-
-Required before a pending or needs-information case can be decided:
-
-- Uphold suspension
-- Lift suspension
-- Modify suspension
-- Request information
-- New duration for modified suspension
-- Review note, 1-2,000 characters
-
-Database fields used for this workflow include:
-
-- `user_id`
-- `ban_id`
-- `report_id`
-- Suspension reason
-- Original duration
-- Original expiry
-- Suspended date
-- Status
-- Moderation notes
-- Reviewer
-- Reviewed date
-- User appeal
-- Updated expiry/duration
-
-Valid statuses: `pending`, `approved`, `rejected`, `modified`, `needs_information`, `cancelled`.
-
-Valid decision types: `uphold`, `lift`, `modify`, `request_info`.
+The embedded suspension cases retain the account, suspension, related report/content, appeal text, evidence, prior warnings/reviews, and decision history. Available decisions are Uphold suspension, Lift suspension, Modify suspension, and Request information. Modifying a suspension requires a new duration; every decision requires a 1-2,000 character review note. Decisions update the existing suspension-review record and its audit history.
 
 ## 8. Forum
 
 Route: `/info/admin/forum`
 
-Forum submissions also open this page with pending status at `/info/admin/forum-submissions`.
+Forum submissions are reviewed in the Threads tab by setting Status to Pending review. The previous separate navigation entry has been removed.
 
 ### Tabs
 
@@ -461,20 +362,20 @@ The dashboard and sidebar open pending blogs at `/info/admin/blogs?status=pendin
 ### Status tabs
 
 - All submissions
-- Priority review
 - Pending review
-- Auto-published
 - Approved
-- Changes requested
 - Rejected
 - Reported
-- My drafts
+
+### Summary cards and other views
+
+Summary cards show Total posts, High-risk queue, Medium-risk posts, Pending review, Auto-published, Approved posts, Rejected posts, Changes requested, and Reported posts. High-risk, auto-published, and changes-requested entries are card links rather than status tabs.
 
 ### Views
 
 - Posts view
-- Board/list layout
-- History view
+- Board/List display layout
+- Moderation history view
 
 ### Filters
 
@@ -511,7 +412,7 @@ Route: `/info/admin/announcement`
 
 - All
 - Scheduled
-- History
+- Archive (includes announcements that expired after 24 hours)
 
 Views can be initialized with `?tab=scheduled`, `?tab=history`, or `?tab=send`.
 
@@ -535,11 +436,14 @@ Optional/configuration fields:
 - Priority: Normal, High, Critical
 - Severity: Info, Warning, Critical
 - Audience: All Users, Tourists, Businesses, Admins
-- Status: Published, Draft, Archived
+- Status: Published or Draft (archived items can be republished)
 - Image upload
 - Video URL
 - Scheduled date/time
-- Expiry date/time
+
+Published announcements are visible to users for 24 hours, then automatically
+archived. The Archive view and archived-status filter are available to
+administrators, moderators, and tourism officers.
 
 Other actions:
 
@@ -565,7 +469,7 @@ Saved content is immediately shown on the public Community Guidelines page.
 
 Route: `/info/admin/users`
 
-Moderator access is user viewing only.
+The moderator has `users.view` but not `users.manage`. The page hides Add new user, export, account-status management, points adjustment, edit/delete, and permission-editing controls unless the current user has `users.manage`. Activity review remains available. Post decisions from activity use the moderation API and require a reason; these permissions are separate from user management.
 
 ### Available information
 
@@ -590,20 +494,15 @@ Moderator access is user viewing only.
 - Posts
 - Comments
 - Hearts
+- Posts show title, status, type, content, likes, comment count, date, optional location, and moderation notes; Moderate/Delete actions may appear.
+- Comments show content type, target, status, body, reply status, and date; Delete may appear.
+- Hearts show content type, target, and date.
 
-### Hidden/modals present in the page
-
-Some implementation controls are administrator-only and should not be considered moderator controls:
-
-- Create/edit user form
-- Delete user
-- Adjust points
-- Change staff permissions
-- Moderate an individual post
-
-## 13. Media Library
+## 13. Media Library (access currently blocked for moderators)
 
 Route: `/info/admin/file-management`
+
+The route is not included in the Moderator navigation and direct moderator access is denied. The controls below describe the page implementation, not a feature currently reachable from the Moderator console.
 
 ### Controls
 
@@ -618,7 +517,7 @@ Route: `/info/admin/file-management`
 
 Files are stored in shared Supabase Storage.
 
-## 14. Post Notifications
+## 14. Notifications
 
 Route: `/info/admin/moderation/notifications`
 
@@ -637,6 +536,8 @@ Route: `/info/admin/moderation/notifications`
 - Open a notification
 - Mark one notification read
 - Follow notification link or default to `/info/admin/moderation`
+- Filters: All, Unread, Moderation, System
+- Notification categories are inferred from the notification type and destination.
 
 Notifications poll every 30 seconds.
 
@@ -646,13 +547,7 @@ Route: `/info/admin/staff-chat`
 
 Provides moderator access to shared staff communication. Its exact room/member behavior is handled by the staff chat page and API.
 
-## 16. Notification Inbox
-
-Route: `/info/admin/notifications/inbox`
-
-Available as the general staff inbox. Moderator-specific post notifications use `/info/admin/moderation/notifications`.
-
-## 17. My Account
+## 16. My Account
 
 Route: `/info/admin/account`
 
@@ -688,20 +583,22 @@ The profile page loads public fields and private signed-session profile fields s
 
 - Activity/signed-in session history
 
-## 18. Direct-route-only pages
+## 17. Additional and restricted routes
 
-These routes are not separate sidebar modules for moderators, but some are permission-accessible:
+These routes are linked from other workflows, have special routing, or are not available to moderators:
 
 | Route | Moderator access | Why it is hidden or special |
 |---|---|---|
 | `/info/admin/moderator-dashboard` | Allowed | The real Dashboard destination |
-| `/info/admin/account-oversight` | Allowed with `moderation.manage` | No moderator sidebar link |
-| `/info/admin/post-moderation` | Allowed | Linked by Post Moderation |
+| `/info/admin/account-oversight` | Allowed with `moderation.manage` | Also available from the moderator sidebar |
+| `/info/admin/post-moderation` | Redirects | Legacy route redirects to `/info/admin/moderation` |
 | `/info/admin/inquiry-forum` | Allowed | Linked by Inquiry Forum |
-| `/info/admin/forum-submissions` | Allowed | Linked by Forum Submissions |
+| `/info/admin/forum-submissions` | Legacy entry point | Use Forum > Threads with Status set to Pending review |
 | `/info/admin/moderation/notifications` | Allowed | Linked from Dashboard and sidebar |
 | `/info/admin/community-guidelines` | Allowed | Linked from sidebar |
-| `/info/admin/suspension-reviews` | Allowed | Linked by Account Suspension Reviews |
+| `/info/admin/suspension-reviews` | Legacy entry point | Suspension appeal cases are available in Reports & Restrictions > Appeals |
+| `/info/admin/notifications/inbox` | Not linked in moderator navigation | Staff notices are consolidated into Notifications |
+| `/info/admin/file-management` | Denied in the current moderator route check | Not included in the moderator navigation |
 | `/info/admin/report-management/[role]` | Denied by default | Not mapped to moderator RBAC |
 | `/info/admin/report-management/[role]/[id]` | Denied by default | Not mapped to moderator RBAC |
 | `/info/admin/suspension-cases` | Denied | Tourism Officer-only |
@@ -715,7 +612,7 @@ These routes are not separate sidebar modules for moderators, but some are permi
 | `/info/admin/faqs` | Denied | Requires `feedback.manage` |
 | `/info/admin/reviews` | Denied | Requires `feedback.manage` |
 
-## 19. API surfaces used by moderator pages
+## 18. API surfaces used by moderator pages
 
 Main endpoints:
 

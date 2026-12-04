@@ -7,11 +7,14 @@ import {
 
 const isPublicPathname = (pathname) => pathname.startsWith('/info/api/public/')
 
-test('suspended accounts can read, comment, react, and appeal but not perform other writes', () => {
+test('suspended accounts can view and appeal but cannot interact with community content', () => {
   assert.equal(isSuspendedAccountApiAllowed('/info/api/user/feed', 'GET', isPublicPathname), true)
-  assert.equal(isSuspendedAccountApiAllowed('/info/api/comments', 'POST', isPublicPathname), true)
-  assert.equal(isSuspendedAccountApiAllowed('/info/api/forum-replies', 'POST', isPublicPathname), true)
-  assert.equal(isSuspendedAccountApiAllowed('/info/api/reactions', 'DELETE', isPublicPathname), true)
+  assert.equal(isSuspendedAccountApiAllowed('/info/api/comments', 'POST', isPublicPathname), false)
+  assert.equal(isSuspendedAccountApiAllowed('/info/api/comments', 'DELETE', isPublicPathname), false)
+  assert.equal(isSuspendedAccountApiAllowed('/info/api/forum-replies', 'POST', isPublicPathname), false)
+  assert.equal(isSuspendedAccountApiAllowed('/info/api/reactions', 'POST', isPublicPathname), false)
+  assert.equal(isSuspendedAccountApiAllowed('/info/api/reactions', 'DELETE', isPublicPathname), false)
+  assert.equal(isSuspendedAccountApiAllowed('/info/api/posts', 'POST', isPublicPathname), false)
   assert.equal(isSuspendedAccountApiAllowed('/info/api/user/moderation-appeals', 'POST', isPublicPathname), true)
   assert.equal(isSuspendedAccountApiAllowed('/info/api/user/blogs', 'POST', isPublicPathname), false)
   assert.equal(isSuspendedAccountApiAllowed('/info/api/users/123/follow', 'POST', isPublicPathname), false)

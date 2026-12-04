@@ -420,4 +420,6 @@ REVOKE ALL ON FUNCTION public.process_suspension_review(UUID, UUID, TEXT, TEXT, 
 GRANT EXECUTE ON FUNCTION public.process_suspension_review(UUID, UUID, TEXT, TEXT, INTEGER)
   TO service_role;
 
+NOTIFY pgrst, 'reload schema';
+
 COMMIT;

@@ -35,7 +35,7 @@ function createClient({ bans = [], mute = null, missingBanType = false } = {}) {
   }
 }
 
-test('suspensions do not block comments, while posting bans and comment mutes still do', async () => {
+test('comment-specific restrictions detect posting bans and mutes, not account suspensions', async () => {
   const suspension = { ban_type: 'suspension', reason: 'Account suspension' }
   const postingBan = { ban_type: 'posting', reason: 'Posting restriction' }
 

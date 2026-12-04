@@ -1,6 +1,6 @@
 # Supabase workspace
 
-The root [Supabase operations guide](../SUPABASE_SETUP.md) is the canonical
+The [Supabase operations guide](../SUPABASE_SETUP.md) is the canonical
 source for local setup, environment variables, migration safety, and validation.
 Read its migration-history warning before attempting to apply database changes.
 

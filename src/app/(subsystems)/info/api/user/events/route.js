@@ -26,6 +26,7 @@ export async function GET(request) {
       .from('info_events')
       .select('id, title, description, location, start_date, end_date, start_time, end_time, category, organizer, is_free, ticket_price, status, approval_status, submitted_at, reviewed_at, rejection_reason, published_at')
       .eq('created_by', session.user_id)
+      .neq('status', 'archived')
       .in('approval_status', ['pending', 'approved', 'rejected'])
       .order('submitted_at', { ascending: false, nullsFirst: false })
       .limit(100)

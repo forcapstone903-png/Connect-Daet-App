@@ -1,9 +1,9 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { Suspense, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import Image from 'next/image'
-import { usePathname } from 'next/navigation'
+import { usePathname, useSearchParams } from 'next/navigation'
 import {
   Bell,
   ChevronRight,
@@ -12,11 +12,21 @@ import {
   X,
 } from 'lucide-react'
 import { usePublicSettings } from '@/lib/usePublicSettings'
+import { getActiveNavigationHref } from '@/lib/routeMatching.mjs'
 import connectDaetLogo from '@/app/(subsystems)/info/assets/images/logo.png'
 import { visitorNavigationItems } from '@/app/(subsystems)/info/visitor/navigation'
 
-export default function VisitorNavbar({ alertsCount = 0, transparent = false }) {
+export default function VisitorNavbar(props) {
+  return (
+    <Suspense fallback={<div className="min-h-16" aria-hidden="true" />}>
+      <VisitorNavbarContent {...props} />
+    </Suspense>
+  )
+}
+
+function VisitorNavbarContent({ alertsCount = 0, transparent = false }) {
   const pathname = usePathname()
+  const searchParams = useSearchParams()
   const { settings } = usePublicSettings()
   const logoSource = settings.logoUrl || connectDaetLogo
   const [menuOpen, setMenuOpen] = useState(false)
@@ -24,6 +34,7 @@ export default function VisitorNavbar({ alertsCount = 0, transparent = false }) 
   const [scrolled, setScrolled] = useState(false)
   const menuButtonRef = useRef(null)
   const isMenuOpen = menuOpen && menuOpenPathname === pathname
+  const activeHref = getActiveNavigationHref(pathname, visitorNavigationItems, searchParams)
 
   useEffect(() => {
     const handleScroll = () => {
@@ -46,12 +57,6 @@ export default function VisitorNavbar({ alertsCount = 0, transparent = false }) 
     document.addEventListener('keydown', closeOnEscape)
     return () => document.removeEventListener('keydown', closeOnEscape)
   }, [isMenuOpen])
-
-  const isNavActive = (item) => {
-    if (item.exact) return pathname === item.href
-    if (item.matchPrefix) return pathname.startsWith(item.matchPrefix)
-    return pathname.startsWith(item.href)
-  }
 
   return (
     <header
@@ -91,7 +96,7 @@ export default function VisitorNavbar({ alertsCount = 0, transparent = false }) 
         >
           {visitorNavigationItems.map((item) => {
             const Icon = item.icon
-            const active = isNavActive(item)
+            const active = activeHref === item.href
             return (
               <Link
                 key={item.href}
@@ -163,7 +168,7 @@ export default function VisitorNavbar({ alertsCount = 0, transparent = false }) 
           <div className="space-y-1">
             {visitorNavigationItems.map((item) => {
               const Icon = item.icon
-              const active = isNavActive(item)
+              const active = activeHref === item.href
               return (
                 <Link
                   key={item.href}

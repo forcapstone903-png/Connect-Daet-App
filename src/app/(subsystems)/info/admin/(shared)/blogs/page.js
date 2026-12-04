@@ -41,14 +41,10 @@ import AdminDiscussionModeration from '@/app/(subsystems)/info/components/admin/
 
 const TABS = [
   { id: 'all', label: 'All submissions' },
-  { id: 'priority', label: 'Priority review' },
   { id: 'pending', label: 'Pending review' },
-  { id: 'auto_published', label: 'Auto-published' },
   { id: 'approved', label: 'Approved' },
-  { id: 'changes_requested', label: 'Changes requested' },
   { id: 'rejected', label: 'Rejected' },
   { id: 'reported', label: 'Reported' },
-  { id: 'draft', label: 'My drafts' },
 ]
 
 const EMPTY_STATS = {
@@ -578,8 +574,8 @@ function AdminBlogsContent() {
                     aria-selected={status === tab.id}
                     className={`rounded-t-xl border-b-2 px-3 py-2 text-sm font-semibold transition ${
                       status === tab.id
-                        ? 'border-blue-600 bg-blue-50/60 text-blue-700'
-                        : 'border-transparent text-slate-500 hover:text-slate-800'
+                        ? 'border-blue-600 bg-blue-50/60 text-blue-700 dark:border-blue-400 dark:bg-blue-500/20 dark:text-blue-200'
+                        : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-300 dark:hover:text-white'
                     }`}
                   >
                     {tab.label}
@@ -693,7 +689,7 @@ function AdminBlogsContent() {
                           }}
                           draggable={post.approval_status === 'pending'}
                           onDragStart={(event) => { event.dataTransfer.setData('text/plain', post.id); event.dataTransfer.effectAllowed = 'move' }}
-                          className={`flex gap-3 rounded-xl border p-3 outline-none transition focus-visible:ring-2 focus-visible:ring-blue-400 ${selectedPost?.id === post.id ? 'border-blue-300 bg-blue-50/70 shadow-sm' : 'border-slate-200 bg-white hover:border-slate-300'}`}
+                          className={`flex gap-3 rounded-xl border p-3 outline-none transition focus-visible:ring-2 focus-visible:ring-blue-400 ${selectedPost?.id === post.id ? 'border-blue-300 bg-blue-50/70 shadow-sm dark:border-blue-400 dark:bg-blue-950/60' : 'border-slate-200 bg-white hover:border-slate-300'}`}
                           aria-label={`${post.title || 'Untitled post'}, ${statusLabel(post.approval_status)}, by ${authorName(post.author)}`}
                         >
                           {status === 'pending' ? (
@@ -855,20 +851,20 @@ function AdminBlogsContent() {
                             <button type="button" disabled={Boolean(actionId)} onClick={() => openDecision(selectedPost, 'approve')} className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-50"><Check className="mr-1 inline h-3.5 w-3.5" />Approve</button>
                           </div>
                         ) : selectedPost.approval_status === 'approved' ? (
-                          <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 bg-emerald-50/70 px-4 py-3 sm:px-5">
-                            <div className="mr-auto text-sm text-emerald-800">
+                          <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 bg-emerald-50/70 px-4 py-3 sm:px-5 dark:bg-emerald-950/40">
+                            <div className="mr-auto text-sm text-emerald-800 dark:text-emerald-200">
                               <p className="font-bold"><Check className="mr-1 inline h-4 w-4" />Approved</p>
                               <p className="mt-1 text-xs">Approved by {selectedPost.reviewer?.full_name || selectedPost.reviewer?.email || 'Daet Tourism Admin'} · {formatDate(selectedPost.reviewed_at)}</p>
                             </div>
                             <button type="button" disabled={Boolean(actionId)} onClick={() => openDecision(selectedPost, 'request_changes')} className="rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs font-bold text-blue-700 hover:bg-blue-50 disabled:opacity-50">Request changes</button>
                           </div>
                         ) : selectedPost.approval_status === 'rejected' ? (
-                          <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 bg-red-50/70 px-4 py-3 sm:px-5">
+                          <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 bg-red-50/70 px-4 py-3 sm:px-5 dark:bg-red-950/40">
                             <span className="mr-auto text-xs font-bold text-red-800">Rejected · {selectedPost.rejection_reason || 'No reason provided.'}</span>
                             <button type="button" disabled={Boolean(actionId)} onClick={() => openDecision(selectedPost, 'request_changes')} className="rounded-lg border border-blue-200 bg-white px-3 py-2 text-xs font-bold text-blue-700 hover:bg-blue-50 disabled:opacity-50">Request changes</button>
                           </div>
                         ) : selectedPost.approval_status === 'changes_requested' ? (
-                          <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 bg-blue-50/70 px-4 py-3 sm:px-5">
+                          <div className="flex flex-wrap items-center gap-2 border-t border-slate-200 bg-blue-50/70 px-4 py-3 sm:px-5 dark:bg-blue-950/40">
                             <span className="mr-auto text-xs font-bold text-blue-800">Changes requested · {selectedPost.rejection_reason || 'Awaiting author revision.'}</span>
                             {selectedPost.created_by === adminId ? <button type="button" disabled={Boolean(actionId)} onClick={() => openEdit(selectedPost)} className="rounded-lg bg-blue-600 px-3 py-2 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50">Review revision</button> : null}
                           </div>

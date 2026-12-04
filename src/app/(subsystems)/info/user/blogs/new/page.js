@@ -1,8 +1,8 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import {
   ChevronLeft,
   AlertCircle,
@@ -34,6 +34,7 @@ import { getStoredSessionObject } from '@/lib/authCookies'
 import { getCacheKey, invalidateCache } from '@/lib/cache'
 import { notifyToast } from '@/lib/toast.mjs'
 import { isValidRating } from '@/lib/ratings.mjs'
+import { takePendingPostMediaFiles } from '@/lib/pendingPostMedia'
 
 const categories = [
   { value: 'travel_guides', label: 'Travel Guides' },
@@ -54,7 +55,6 @@ const EMPTY_FORM = {
   location: '',
   status: 'draft',
 }
-
 const POST_SUBMIT_DELAY_MS = 700
 const AUTOSAVE_DELAY_MS = 1800
 
@@ -64,6 +64,12 @@ const shareOptions = [
     title: 'Story / Blog',
     description: 'Share a travel story, guide, or local discovery for administrator review.',
     icon: BookOpenText,
+  },
+  {
+    id: 'community_post',
+    title: 'Community Post',
+    description: 'Share a post with the community. New posts and edits are reviewed before appearing.',
+    icon: MessageSquare,
   },
   {
     id: 'forum',
@@ -162,13 +168,32 @@ function generateSlug(title) {
 }
 
 export default function CreateBlogPage() {
+  return (
+    <Suspense fallback={(
+      <main className="tourism-shell usr-section-page usr-editor usr-stories min-h-screen text-slate-900">
+        <UserTopHeader />
+        <div className="usr-section-container mx-auto max-w-4xl px-3 pb-24 pt-2 sm:px-4 lg:px-6">
+          <SectionLoading label="Preparing the writing studio" />
+        </div>
+      </main>
+    )}>
+      <CreateBlogPageContent />
+    </Suspense>
+  )
+}
+
+function CreateBlogPageContent() {
   const router = useRouter()
+  const searchParams = useSearchParams()
   const [form, setForm] = useState(EMPTY_FORM)
   const [session, setSession] = useState(null)
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [success, setSuccess] = useState(false)
-  const [shareType, setShareType] = useState('blog')
+  const [shareType, setShareType] = useState(() => (
+    searchParams.get('share') === 'community_post' ? 'community_post' : 'blog'
+  ))
+  const [communityPostForm, setCommunityPostForm] = useState({ title: '', content: '', visibility: 'public' })
   const [forumForm, setForumForm] = useState({ title: '', content: '', tags: '', location: '' })
   const [eventForm, setEventForm] = useState({
     title: '',
@@ -191,7 +216,6 @@ export default function CreateBlogPage() {
   const [autosaveStatus, setAutosaveStatus] = useState('idle')
   const [autosaveWarning, setAutosaveWarning] = useState('')
   const [mobileSettingsOpen, setMobileSettingsOpen] = useState(false)
-  const [mediaSettingsExpanded, setMediaSettingsExpanded] = useState(false)
   const [mobileOverflowOpen, setMobileOverflowOpen] = useState(false)
   const [successStatus, setSuccessStatus] = useState('published')
   const [lastSavedAt, setLastSavedAt] = useState(null)
@@ -209,9 +233,11 @@ export default function CreateBlogPage() {
   const savedSnapshotRef = useRef('')
   const savePromiseRef = useRef(null)
   const editorRef = useRef(null)
+  const coverUploadRef = useRef(null)
   const mobileOverflowRef = useRef(null)
   const galleryUploadRef = useRef(null)
   const pendingFilesRef = useRef(null)
+  const mediaHandoffHandledRef = useRef(false)
   const currentPayloadRef = useRef(null)
   const localBackupLoadedRef = useRef('')
   const drawerTouchStartYRef = useRef(null)
@@ -299,6 +325,28 @@ export default function CreateBlogPage() {
     return () => window.clearTimeout(timer)
   }, [mobileSettingsOpen])
 
+  useEffect(() => {
+    if (loading || !session?.user?.id || mediaHandoffHandledRef.current) return
+    if (new URLSearchParams(window.location.search).get('share') !== 'media') return
+
+    mediaHandoffHandledRef.current = true
+    const files = takePendingPostMediaFiles(session.user.id)
+    if (!files.length) return
+
+    const coverIndex = files.findIndex((file) => file.type.startsWith('image/'))
+    const coverFile = coverIndex >= 0 ? files[coverIndex] : null
+    const galleryFiles = files.filter((_, index) => index !== coverIndex)
+    const coverUploader = coverUploadRef.current
+    const galleryUploader = galleryUploadRef.current
+    if ((coverFile && !coverUploader) || (galleryFiles.length && !galleryUploader)) {
+      showToast('Unable to prepare the media uploader. Please select your files again.', true)
+      return
+    }
+
+    if (coverFile) coverUploader.uploadFile(coverFile)
+    if (galleryFiles.length) void galleryUploader.uploadFiles(galleryFiles)
+  }, [loading, session?.user?.id, showToast])
+
   const updateField = (field, value) => {
     setForm((current) => ({ ...current, [field]: value }))
     setAutosaveStatus((current) => current === 'saving' ? current : 'idle')
@@ -306,7 +354,8 @@ export default function CreateBlogPage() {
 
   const getBlogPayload = useCallback((status) => {
     const bodyText = plainTextFromHtml(form.content)
-    const title = form.title.trim() || (mediaItems.length
+    const hasMedia = Boolean(form.featured_image) || mediaItems.length > 0
+    const title = form.title.trim() || (hasMedia
       ? 'Community media post'
       : status === 'draft' && bodyText ? 'Untitled story' : '')
     if (slugTitleRef.current !== title && title) {
@@ -318,7 +367,7 @@ export default function CreateBlogPage() {
       title,
       slug: currentSlugRef.current,
       excerpt: form.excerpt.trim() || bodyText.slice(0, 180) || 'Shared photos and videos with the community.',
-      content: form.content.trim() || (mediaItems.length ? 'Shared photos and videos with the community.' : ''),
+      content: form.content.trim() || (hasMedia ? 'Shared photos and videos with the community.' : ''),
       featured_image: typeof form.featured_image === 'string' ? form.featured_image.trim() || null : null,
       images: mediaItems.filter((media) => media.type === 'image').map((media) => media.url),
       videos: mediaItems.filter((media) => media.type === 'video').map((media) => media.url),
@@ -653,6 +702,10 @@ export default function CreateBlogPage() {
       alert('Please add a discussion title and message.')
       return
     }
+    if (shareType === 'community_post' && (!communityPostForm.title.trim() || !communityPostForm.content.trim())) {
+      alert('Please add a post title and message.')
+      return
+    }
     if (shareType === 'feedback' && !feedbackForm.message.trim()) {
       alert('Please add your feedback message.')
       return
@@ -676,6 +729,11 @@ export default function CreateBlogPage() {
         location: forumForm.location.trim(),
         attachments: forumMediaItems.map((media) => media.url),
       }
+      const communityPostPayload = {
+        title: communityPostForm.title.trim(),
+        content: communityPostForm.content.trim(),
+        visibility: communityPostForm.visibility,
+      }
       const feedbackPayload = {
         category: feedbackForm.category,
         rating: feedbackForm.rating || null,
@@ -695,7 +753,7 @@ export default function CreateBlogPage() {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ shareType, forumForm: forumPayload, feedbackForm: feedbackPayload, eventForm: eventPayload }),
+        body: JSON.stringify({ shareType, communityPostForm: communityPostPayload, forumForm: forumPayload, feedbackForm: feedbackPayload, eventForm: eventPayload }),
       })
       const result = await response.json().catch(() => ({ success: false, message: 'Unable to create content.' }))
       if (!response.ok || !result.success) throw new Error(result.message || 'Unable to create content.')
@@ -703,18 +761,41 @@ export default function CreateBlogPage() {
       if (result.warning) window.alert(result.warning)
       const submissionStatus = shareType === 'event'
         ? result.approval_status
-        : shareType === 'forum'
+        : shareType === 'forum' || shareType === 'community_post'
           ? result.status
           : 'pending'
       setSuccessStatus(submissionStatus || 'pending')
       if (shareType === 'event') showToast('Your event is pending administrator approval.')
+      if (shareType === 'community_post') {
+        if (result.pendingApproval) {
+          showToast(result.message || 'Your community post was hidden and sent to moderators for review.')
+        } else {
+          showToast(submissionStatus === 'published'
+            ? 'Your community post was published.'
+            : 'Your community post is pending moderator approval.')
+        }
+        if (!result.pendingApproval && session?.user?.id) {
+          invalidateCache(getCacheKey('feed', 'user', session.user.id, 'dashboard'))
+          void trackUserActivity({
+            userId: session.user.id,
+            activityType: 'new_post',
+            entityType: 'user_post',
+            entityId: result.id,
+            description: `Submitted a community post for approval: ${communityPostPayload.title}`,
+            metadata: { contentTitle: communityPostPayload.title, ownerUserId: session.user.id },
+          }).catch((activityError) => console.warn('Community post activity tracking failed:', activityError))
+        }
+      }
       if (shareType === 'forum') {
-        showToast(submissionStatus === 'published'
-          ? 'Your forum post was published.'
-          : 'Your forum post is pending moderator approval.')
+        showToast(result.pendingApproval
+          ? result.message || 'Your discussion was hidden and sent to moderators for review.'
+          : submissionStatus === 'published'
+            ? 'Your forum post was published.'
+            : 'Your forum post is pending moderator approval.')
       }
       setSuccess(true)
       const destinations = {
+        community_post: '/info/user/profile',
         forum: '/info/visitor/forum',
         feedback: '/info/user/feedback',
         event: '/info/user/event-submissions',
@@ -741,7 +822,9 @@ export default function CreateBlogPage() {
       ? forumForm.location
       : shareType === 'event'
         ? eventForm.location
-        : feedbackForm.location
+        : shareType === 'feedback'
+          ? feedbackForm.location
+          : ''
   const renderSettingsPanel = () => (
     <div
       className="content-studio-drawer-backdrop"
@@ -850,36 +933,15 @@ export default function CreateBlogPage() {
             </details>
 
             {shareType === 'blog' && (
-              <details
-                className="content-studio-section"
-                open={mediaSettingsExpanded}
-                onToggle={(event) => setMediaSettingsExpanded(event.currentTarget.open)}
-              >
+              <details className="content-studio-section">
                 <summary>Media</summary>
-                <div className="space-y-3 text-xs text-slate-600">
-                  <MultiMediaUpload
-                    ref={galleryUploadRef}
-                    value={mediaItems}
-                    onChange={setMediaItems}
-                    onInsert={(media) => {
-                      if (!editorRef.current?.replaceImage(media)) editorRef.current?.insertImage(media)
-                      setMobileSettingsOpen(false)
-                    }}
-                    bucket="blogs"
-                    folder="blog-media"
-                    maxFiles={10}
-                    onUploadStateChange={setUploadingGallery}
-                    onUploadProgress={setGalleryProgress}
-                  />
-                  {uploadingGallery && <p className="text-xs font-semibold text-blue-700" aria-live="polite">Uploading media: {galleryProgress}%</p>}
-                  <label className="block font-semibold text-slate-600">
-                    Gallery layout
-                    <select value={mediaLayout} onChange={(event) => setMediaLayout(event.target.value)} className="content-studio-setting-input">
-                      <option value="swipe">Swipe carousel</option>
-                      <option value="grid">Grid</option>
-                    </select>
-                  </label>
-                </div>
+                <label className="block font-semibold text-slate-600">
+                  Gallery layout
+                  <select value={mediaLayout} onChange={(event) => setMediaLayout(event.target.value)} className="content-studio-setting-input">
+                    <option value="swipe">Swipe carousel</option>
+                    <option value="grid">Grid</option>
+                  </select>
+                </label>
               </details>
             )}
 
@@ -987,7 +1049,7 @@ export default function CreateBlogPage() {
                   className="content-studio-tab"
                 >
                   <Icon className="h-4 w-4" aria-hidden="true" />
-                  {id === 'blog' ? 'Story' : id === 'forum' ? 'Forum' : id === 'event' ? 'Event' : 'Feedback'}
+                  {id === 'blog' ? 'Story' : id === 'community_post' ? 'Post' : id === 'forum' ? 'Forum' : id === 'event' ? 'Event' : 'Feedback'}
                 </button>
               ))}
             </div>
@@ -1046,23 +1108,23 @@ export default function CreateBlogPage() {
         {success ? (
           <div className="flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-800">
             <CheckCircle2 className="h-5 w-5 shrink-0" />
-            <div><p className="font-bold">{shareType === 'blog' && successStatus === 'draft' ? 'Your story was saved as a draft.' : shareType === 'blog' && successStatus === 'auto_published' ? 'Your story passed automated checks and is now published.' : shareType === 'blog' ? 'Your story is saved and awaiting administrator review.' : shareType === 'event' ? 'Your event is pending administrator approval.' : shareType === 'forum' && successStatus === 'published' ? 'Your forum post was published.' : shareType === 'forum' ? 'Your forum post is pending moderator approval.' : 'Your feedback was submitted.'}</p></div>
+            <div><p className="font-bold">{shareType === 'blog' && successStatus === 'draft' ? 'Your story was saved as a draft.' : shareType === 'blog' && successStatus === 'auto_published' ? 'Your story passed automated checks and is now published.' : shareType === 'blog' ? 'Your story is saved and awaiting administrator review.' : shareType === 'event' ? 'Your event is pending administrator approval.' : shareType === 'community_post' && successStatus === 'published' ? 'Your community post was published.' : shareType === 'community_post' ? 'Your community post is pending moderator approval.' : shareType === 'forum' && successStatus === 'published' ? 'Your forum post was published.' : shareType === 'forum' ? 'Your forum post is pending moderator approval.' : 'Your feedback was submitted.'}</p></div>
           </div>
         ) : previewMode ? (
           <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
             <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-3 sm:px-6">
-              <div><p className="text-sm font-bold text-slate-900">Live preview</p><p className="text-xs text-slate-500">This is a preview of your {shareType === 'blog' ? 'story' : shareType === 'forum' ? 'discussion' : shareType === 'event' ? 'event proposal' : 'feedback'}.</p></div>
+              <div><p className="text-sm font-bold text-slate-900">Live preview</p><p className="text-xs text-slate-500">This is a preview of your {shareType === 'blog' ? 'story' : shareType === 'community_post' ? 'community post' : shareType === 'forum' ? 'discussion' : shareType === 'event' ? 'event proposal' : 'feedback'}.</p></div>
               <button type="button" onClick={() => setPreviewMode(false)} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-blue-300 hover:text-blue-700">Back to editor</button>
             </div>
             <article className="p-5 sm:p-8">
               <div className="mb-5 flex flex-wrap items-center gap-2">
-                <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700">{shareType === 'blog' ? selectedCategory : shareType === 'forum' ? 'Forum discussion' : shareType === 'event' ? `Event · ${eventForm.category}` : `Daily feedback · ${feedbackForm.category}`}</span>
+                <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700">{shareType === 'blog' ? selectedCategory : shareType === 'community_post' ? 'Community post' : shareType === 'forum' ? 'Forum discussion' : shareType === 'event' ? `Event · ${eventForm.category}` : `Daily feedback · ${feedbackForm.category}`}</span>
                 {activeLocation && (
                   <span className="inline-flex items-center gap-1 text-xs text-slate-500"><MapPin className="h-3.5 w-3.5" />{activeLocation}</span>
                 )}
               </div>
               <h2 className="break-words text-2xl font-black leading-tight tracking-tight text-slate-950 sm:text-4xl">
-                {shareType === 'blog' ? form.title || 'Your story title' : shareType === 'forum' ? forumForm.title || 'Your discussion title' : shareType === 'event' ? eventForm.title || 'Your event title' : 'Community feedback'}
+                {shareType === 'blog' ? form.title || 'Your story title' : shareType === 'community_post' ? communityPostForm.title || 'Your post title' : shareType === 'forum' ? forumForm.title || 'Your discussion title' : shareType === 'event' ? eventForm.title || 'Your event title' : 'Community feedback'}
               </h2>
               {shareType === 'blog' && form.excerpt && <p className="mt-3 text-lg leading-7 text-slate-600">{form.excerpt}</p>}
               <div className="my-5 flex items-center gap-3 border-y border-slate-100 py-4">
@@ -1075,17 +1137,17 @@ export default function CreateBlogPage() {
               ) : (
                 <>
                   {shareType === 'event' && <p className="mb-3 text-sm font-semibold text-slate-500">{eventForm.start_date || 'Event date'}{eventForm.start_time ? ` · ${eventForm.start_time}` : ''}{eventForm.end_date ? ` to ${eventForm.end_date}` : ''}</p>}
-                  <p className="whitespace-pre-wrap text-[15px] leading-7 text-slate-700">{shareType === 'forum' ? forumForm.content || 'Your discussion message will appear here.' : shareType === 'event' ? eventForm.description || 'Your event description will appear here.' : feedbackForm.message || 'Your feedback will appear here.'}</p>
+                  <p className="whitespace-pre-wrap text-[15px] leading-7 text-slate-700">{shareType === 'community_post' ? communityPostForm.content || 'Your post message will appear here.' : shareType === 'forum' ? forumForm.content || 'Your discussion message will appear here.' : shareType === 'event' ? eventForm.description || 'Your event description will appear here.' : feedbackForm.message || 'Your feedback will appear here.'}</p>
                 </>
               )}
               {shareType === 'blog' && mediaItems.length > 0 && (
-                <div className="mt-6 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                <div className="mt-6 grid min-w-0 w-full max-w-full grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
                   {mediaItems.map((media, index) => media.type === 'video'
-                    ? <video key={`${media.url}-${index}`} src={media.url} controls className="max-h-56 w-full rounded-xl object-cover" />
-                    : <img key={`${media.url}-${index}`} src={media.url} alt={media.name || 'Story image'} className="h-40 w-full rounded-xl object-cover" />)}
+                    ? <video key={`${media.url}-${index}`} src={media.url} controls className="max-h-56 w-full max-w-full rounded-xl object-cover" />
+                    : <img key={`${media.url}-${index}`} src={media.url} alt={media.name || 'Story image'} className="h-40 w-full max-w-full rounded-xl object-cover" />)}
                 </div>
               )}
-              {shareType === 'forum' && forumMediaItems.length > 0 && <div className="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-3">{forumMediaItems.map((media, index) => <img key={`${media.url}-${index}`} src={media.url} alt={media.name || 'Attachment'} className="h-36 w-full rounded-xl object-cover" />)}</div>}
+              {shareType === 'forum' && forumMediaItems.length > 0 && <div className="mt-5 grid min-w-0 w-full max-w-full grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">{forumMediaItems.map((media, index) => <img key={`${media.url}-${index}`} src={media.url} alt={media.name || 'Attachment'} className="h-36 w-full max-w-full rounded-xl object-cover" />)}</div>}
               {shareType === 'forum' && forumForm.tags && <div className="mt-6 flex flex-wrap gap-2">{forumForm.tags.split(',').map((tag) => tag.trim()).filter(Boolean).map((tag) => <span key={tag} className="rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-600">#{tag}</span>)}</div>}
               {shareType === 'feedback' && feedbackForm.image && <img src={feedbackForm.image} alt="Feedback attachment" className="mt-5 max-h-72 rounded-xl object-cover" />}
               {shareType === 'blog' && form.tags && <div className="mt-6 flex flex-wrap gap-2">{form.tags.split(',').map((tag) => tag.trim()).filter(Boolean).map((tag) => <span key={tag} className="rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-600">#{tag}</span>)}</div>}
@@ -1100,6 +1162,7 @@ export default function CreateBlogPage() {
             >
               <div id="cover-media-field" className={`content-studio-cover ${form.featured_image ? 'has-cover' : ''}`}>
                 <MediaUpload
+                  ref={coverUploadRef}
                   bucket="blogs"
                   folder="images"
                   mediaType="image"
@@ -1140,12 +1203,10 @@ export default function CreateBlogPage() {
 
               <button
                 type="button"
-                className="content-studio-add-media"
+                className="content-studio-add-media disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={uploadingGallery || mediaItems.length >= 10}
                 aria-label={mediaItems.length ? `Manage story photos and videos, ${mediaItems.length} added` : 'Add photos or videos to your story'}
-                onClick={() => {
-                  setMediaSettingsExpanded(true)
-                  setMobileSettingsOpen(true)
-                }}
+                onClick={() => galleryUploadRef.current?.openPicker()}
               >
                 <ImagePlus className="h-4 w-4 shrink-0" aria-hidden="true" />
                 <span className="min-w-0 flex-1 text-left">
@@ -1160,6 +1221,18 @@ export default function CreateBlogPage() {
                 </span>
                 <span className="text-xs font-bold text-blue-700">Add</span>
               </button>
+              <MultiMediaUpload
+                ref={galleryUploadRef}
+                value={mediaItems}
+                onChange={setMediaItems}
+                bucket="post-media"
+                folder="blog-media"
+                maxFiles={10}
+                hideTrigger
+                onUploadStateChange={setUploadingGallery}
+                onUploadProgress={setGalleryProgress}
+              />
+              {uploadingGallery && <p className="text-xs font-semibold text-blue-700" aria-live="polite">Uploading media: {galleryProgress}%</p>}
 
               <div className="content-studio-body">
                 <RichTextEditor
@@ -1261,16 +1334,35 @@ export default function CreateBlogPage() {
         ) : (
           <section className="mx-auto mt-8 w-full max-w-3xl rounded-2xl border border-slate-200 bg-white shadow-sm">
             <div className="border-b border-slate-100 px-5 py-5 sm:px-8">
-              <p className="text-xs font-bold uppercase tracking-[0.18em] text-blue-700">{shareType === 'forum' ? 'Forum discussion' : 'Daily feedback'}</p>
+              <p className="text-xs font-bold uppercase tracking-[0.18em] text-blue-700">{shareType === 'community_post' ? 'Community post' : shareType === 'forum' ? 'Forum discussion' : 'Daily feedback'}</p>
               <h2 className="mt-1 text-xl font-black tracking-tight text-slate-950 sm:text-2xl">
-                {shareType === 'forum' ? 'Start a community conversation' : 'Help make Daet better'}
+                {shareType === 'community_post' ? 'Share with the community' : shareType === 'forum' ? 'Start a community conversation' : 'Help make Daet better'}
               </h2>
               <p className="mt-1 text-sm text-slate-500">
-                {shareType === 'forum' ? 'Ask a question or share helpful information.' : 'Send a suggestion or feedback to the Daet team.'}
+                {shareType === 'community_post' ? 'Your post will be reviewed by a moderator before it appears in the feed.' : shareType === 'forum' ? 'Ask a question or share helpful information.' : 'Send a suggestion or feedback to the Daet team.'}
               </p>
             </div>
 
-            {shareType === 'forum' ? (
+            {shareType === 'community_post' ? (
+              <form id="content-studio-form" onSubmit={handleSubmit} className="content-studio-form">
+                <label className="block">
+                  <span className="mb-2 block text-xs font-bold uppercase tracking-wide text-slate-500">Post title</span>
+                  <input required maxLength={180} value={communityPostForm.title} onChange={(event) => setCommunityPostForm((current) => ({ ...current, title: event.target.value }))} placeholder="Give your post a title" className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-lg font-bold text-slate-900 outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50" />
+                </label>
+                <label className="block">
+                  <span className="mb-2 block text-xs font-bold uppercase tracking-wide text-slate-500">Message</span>
+                  <textarea required rows={8} maxLength={10000} value={communityPostForm.content} onChange={(event) => setCommunityPostForm((current) => ({ ...current, content: event.target.value }))} placeholder="Share an update, tip, or question with the Daet community…" className="w-full resize-y rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm leading-7 text-slate-800 outline-none focus:border-blue-400 focus:bg-white focus:ring-4 focus:ring-blue-50" />
+                </label>
+                <label className="block">
+                  <span className="mb-2 block text-xs font-bold uppercase tracking-wide text-slate-500">Who can see this post?</span>
+                  <select value={communityPostForm.visibility} onChange={(event) => setCommunityPostForm((current) => ({ ...current, visibility: event.target.value }))} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm text-slate-800 outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50">
+                    <option value="public">Everyone</option>
+                    <option value="followers">Followers</option>
+                    <option value="private">Only me</option>
+                  </select>
+                </label>
+              </form>
+            ) : shareType === 'forum' ? (
               <form id="content-studio-form" onSubmit={handleSubmit} className="content-studio-form">
                 <label className="block"><span className="mb-2 block text-xs font-bold uppercase tracking-wide text-slate-500">Discussion title</span><input value={forumForm.title} onChange={(event) => setForumForm((current) => ({ ...current, title: event.target.value }))} placeholder="What would you like to discuss?" maxLength={180} className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-lg font-bold text-slate-900 outline-none focus:border-blue-400 focus:ring-4 focus:ring-blue-50" /></label>
                 <label className="block"><span className="mb-2 block text-xs font-bold uppercase tracking-wide text-slate-500">Discussion message</span><textarea rows={8} value={forumForm.content} onChange={(event) => setForumForm((current) => ({ ...current, content: event.target.value }))} placeholder="Ask a question, share a tip, or start a conversation…" className="w-full resize-y rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm leading-7 text-slate-800 outline-none focus:border-blue-400 focus:bg-white focus:ring-4 focus:ring-blue-50" /></label>

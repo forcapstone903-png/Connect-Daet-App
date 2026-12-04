@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
+import { usePathname } from 'next/navigation'
 import { ArrowRight, CalendarDays, MapPin, Search, SlidersHorizontal, Sparkles, X } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { useRealtimeRefresh } from '@/lib/useRealtimeRefresh'
@@ -45,6 +46,10 @@ function getCategoryColor(category) {
 }
 
 export default function EventsIndexPage() {
+  const pathname = usePathname()
+  const isUserView = pathname.startsWith('/info/user/')
+  const eventsPath = isUserView ? '/info/user/events' : '/info/visitor/events'
+  const homeHref = isUserView ? '/info/user/dashboard' : '/info/visitor'
   const [events, setEvents] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -187,7 +192,7 @@ export default function EventsIndexPage() {
         {/* Mobile header */}
         <header className="visitor-local-header sticky top-3 z-30 mb-6 rounded-[20px] border border-slate-200/80 bg-white/90 px-3 py-3 shadow-sm backdrop-blur md:px-5 lg:hidden">
           <div className="flex items-center justify-between gap-3">
-            <Link href="/info/visitor" className="flex items-center gap-3">
+            <Link href={homeHref} className="flex items-center gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900/5 p-1 shadow-sm ring-1 ring-slate-200">
                 <img src="/logo.png" alt="Daet tourism logo" className="h-full w-full rounded-lg object-cover" />
               </div>
@@ -206,7 +211,7 @@ export default function EventsIndexPage() {
               >
                 <SlidersHorizontal className="h-4 w-4" />
               </button>
-              <VisitorBackButton className="shrink-0" />
+              <VisitorBackButton className="shrink-0" fallbackHref={homeHref} />
             </div>
           </div>
           <label className="mt-3 flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-500 transition focus-within:border-sky-300 focus-within:ring-2 focus-within:ring-sky-100">
@@ -228,7 +233,7 @@ export default function EventsIndexPage() {
 
         {/* Desktop top bar */}
         <div className="mb-6 hidden items-center justify-between gap-4 lg:flex">
-          <VisitorBackButton />
+          <VisitorBackButton fallbackHref={homeHref} />
           <label className="flex w-full max-w-xl items-center gap-2 rounded-full border border-slate-200 bg-white px-4 py-2.5 text-sm text-slate-500 shadow-sm transition focus-within:border-sky-300 focus-within:ring-2 focus-within:ring-sky-100">
             <Search className="h-4 w-4" aria-hidden="true" />
             <input
@@ -385,7 +390,7 @@ export default function EventsIndexPage() {
             {visibleEvents.map((event, index) => (
               <Link
                 key={event.id}
-                href={`/info/visitor/events/${event.id}`}
+                href={`${eventsPath}/${event.id}`}
                 ref={observe}
                 style={staggerDelay(index, 60, 500)}
                 className="group flex h-full flex-col overflow-hidden rounded-[20px] border border-slate-200 bg-white shadow-sm opacity-0 translate-y-5 transition-all duration-500 [&[data-revealed='true']]:opacity-100 [&[data-revealed='true']]:translate-y-0 hover:-translate-y-1 hover:shadow-lg hover:border-sky-200"

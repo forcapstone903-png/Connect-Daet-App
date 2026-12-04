@@ -9,10 +9,34 @@ The shared implementation is in `src/lib/cache.js`:
 - Authenticated profile and notification data use a user-scoped in-memory TTL cache. The Home feed is fetched without a client cache because its contents depend on current follow and privacy permissions.
 - Public tourist spot data uses a versioned `localStorage` cache with a one-day TTL and background revalidation.
 - Public visitor review previews use the shared in-memory cache with a five-minute TTL and stale-while-revalidate behavior.
-- Visitor blog, tourist spot, event, and forum pagination slices already-loaded records after each page's existing filtering and sorting. Changing pages performs no additional reads and creates no page-specific cache; existing fetch, cache, realtime-refresh, and invalidation behavior is unchanged.
+- Visitor blog-directory search and people discovery use the private, no-store discovery endpoint. Cache key/TTL/invalidation: none; each search/filter request fetches fresh candidates, and blog page changes fetch a fresh page. Stale/offline behavior: no cached results are shown and request errors are surfaced. Security: access-dependent responses are private and no-store. Manual clear: none is needed; reload or change a filter to fetch again. Tourist spot, event, and forum directory pagination still slices already-loaded records.
 - Logout clears user-scoped memory entries.
 - Profile, follow, reaction, save, notification writes, and user-settings saves invalidate related memory entries.
 - Persistent cache corruption, quota errors, and private browsing storage failures fall back to the network.
+
+### Account verification status
+
+The authenticated verification screen reads the signed-in user's account status,
+profile completeness, age, active posting restriction, warning history, and trust
+settings. This data is private and is fetched fresh on each screen load or retry.
+
+```text
+Feature: Automatic account verification
+Data fetched: The signed-in user's verification checks and trusted-posting status
+Change frequency: Account profile, email verification, restrictions, warnings, or trust settings can change
+Visibility: Private to the signed-in user
+Freshness: Fetch current status when the profile verification screen opens
+Stale behavior: Do not show cached status; show the request error and retry action
+Missing-cache behavior: No cache; read the private verification endpoint
+Invalidation trigger: No cache; reload status after successful verification
+Cache layer: None
+Cache key: None
+TTL: None; endpoint uses private, no-store
+
+Offline behavior: No cached status is shown; the verification action is unavailable until checks can be confirmed
+Security notes: The server derives user identity from the session; trust is granted only by a service-role RPC that rechecks eligibility
+Manual clear method: None; reopen the screen to fetch current status
+```
 
 ## Public blog engagement totals
 
@@ -38,6 +62,31 @@ Security notes: Service-role queries return only aggregate counts and the author
 Manual clear method: None; reopen the article to fetch current totals
 ```
 
+### My contents
+
+The authenticated My contents page merges the signed-in user's own community
+posts, blogs, forum discussions, events, and tourist-spot submissions. It does
+not cache the aggregate because review statuses can change and records may be
+private or unpublished.
+
+```text
+Feature: Authenticated My contents listing
+Data fetched: The current user's own posts, blogs, forum discussions, events, and tourist-spot submissions
+Change frequency: The user can create or edit content and moderators can update review statuses
+Visibility: Private to the signed-in user, including drafts and unpublished submissions
+Freshness: Fetch current rows whenever the page opens
+Stale behavior: Do not show cached results after a failed request; show an explicit error
+Missing-cache behavior: No cache; read the private content endpoint
+Invalidation trigger: No cache; successful archive or restore updates the current list, and reopening the page fetches current records
+Cache layer: None
+Cache key: None
+TTL: None; API responses use private, no-store
+
+Offline behavior: No saved copy; show the request error and keep other navigation available
+Security notes: The server derives the user ID from the authenticated session and applies it to every content query; service-role data is never shared across users
+Manual clear method: None; reopen the page to reload current content
+```
+
 ## Authenticated Home Feed
 
 The Home and For You feed is personalized with the viewer's follow relationships
@@ -49,7 +98,7 @@ Feature: Authenticated Home and For You feed
 Data fetched: Visible posts, reposts, editorial content, follow relationships, and viewer-specific recommendation signals
 Change frequency: Content and account activity may change at any time
 Visibility: User-specific; visibility is checked for the authenticated viewer
-Freshness: Fetch the visibility-filtered community posts as soon as the authenticated dashboard opens and show them while editorial content and recommendations load; refresh after publishing a blog, on owner-post realtime changes, other subscribed content changes, and 30-second reconciliation while visible
+Freshness: Fetch the visibility-filtered community posts as soon as the authenticated dashboard opens and show them while editorial content and recommendations load; refresh after publishing a blog or community post, owner-post edits that return a post to review, other subscribed content changes, and 30-second reconciliation while visible
 Stale behavior: Do not reuse feed data from another page load; keep the current rendered feed during silent refresh and surface refresh errors without replacing it
 Missing-cache behavior: No cache; fetch from the authenticated feed endpoints
 Invalidation trigger: No cache; realtime events or manual feed refresh trigger a new fetch
@@ -60,6 +109,30 @@ TTL: None
 Offline behavior: Keep already-rendered feed content; refresh when the browser reconnects
 Security notes: Community post visibility is enforced by the authenticated feed endpoint before early rendering; remaining content is filtered against current block relationships, and no user-specific feed data or recommendation signals are persisted
 Manual clear method: None; use pull-to-refresh to fetch the latest feed
+```
+
+### People-to-follow discovery
+
+The dedicated People to follow page reads personalized, visibility-filtered
+recommendations from the authenticated recommendations endpoint. It fetches in
+pages of 20 and does not persist recommendation data.
+
+```text
+Feature: Authenticated people-to-follow discovery
+Data fetched: Publicly discoverable community profiles ranked for the signed-in user
+Change frequency: Follow relationships, blocks, profile visibility, interests, and account activity may change at any time
+Visibility: User-specific; blocked, followed, and non-discoverable profiles are excluded
+Freshness: Fetch page one when the page opens and fetch the next page only when requested
+Stale behavior: Keep already loaded cards when loading another page; show an explicit error and retry action after a failed request
+Missing-cache behavior: No cache; fetch from the authenticated recommendation endpoint
+Invalidation trigger: No cache; reopen the page to refresh recommendations
+Cache layer: None
+Cache key: None
+TTL: None; API responses use private, no-store
+
+Offline behavior: Keep already loaded cards; show an error if another page cannot be fetched
+Security notes: The endpoint verifies the signed-in session and filters blocked, followed, and privacy-restricted profiles before returning recommendations
+Manual clear method: None; reopen the page to request a fresh recommendation list
 ```
 
 ## Authenticated Dashboard Spotlight
@@ -85,6 +158,30 @@ Security notes: The user endpoint checks the signed-in session and returns only 
 Manual clear method: None; reload the dashboard to fetch the latest spotlight
 ```
 
+### Reaction user lists
+
+The reaction list fetches user identities only when a viewer opens the reaction
+count. It is refreshed while open when reactions change and is discarded when
+closed.
+
+```text
+Feature: Filter and sort reaction users
+Data fetched: Reaction timestamps and reaction categories plus profiles visible to the current viewer
+Change frequency: Reactions and profile visibility can change at any time
+Visibility: Only profiles the viewer is permitted to see; blocked accounts are omitted; aggregate reaction totals remain available
+Freshness: Fetch when opened and refresh on realtime or same-tab reaction changes
+Stale behavior: Keep the dialog open and show a retryable error
+Missing-cache behavior: No cache; query reactions and visible profiles on demand
+Invalidation trigger: Close/reopen or a reaction change refreshes the list
+Cache layer: None
+Cache key: None
+TTL: None
+
+Offline behavior: Keep the dialog open and show an explicit retryable query error
+Security notes: Profile rows are selected through the authenticated Supabase client and filtered by profile visibility, follows, and blocks; private names and images are not used as fallbacks
+Manual clear method: Close the dialog; its in-memory user list is discarded
+```
+
 ## Post timestamps
 
 Post age labels are derived from the existing `created_at` value in the client.
@@ -100,6 +197,22 @@ are private, change frequently, and are not cached. They use fresh server-side
 Supabase reads and private no-store API responses. See
 [hybrid-post-moderation.md](./hybrid-post-moderation.md) for the full cache and
 privacy decision.
+
+## Account verification and trusted posting
+
+Verification applications, account trust flags, posting history, moderation
+checks, and staff search results are private and are never cached. User and
+moderator APIs use fresh server-side reads and private no-store responses.
+
+```text
+Cache layer: None
+Cache key: None
+TTL: 0
+Invalidation trigger: None; verification and moderation data are fetched fresh
+Stale/offline behavior: Show request errors; never make verification or posting decisions from stale data
+Security classification: Private user and moderation data; never store in shared or public caches
+Manual clear strategy: None; reload to fetch current server state
+```
 
 ## Admin destination popularity analytics
 
@@ -143,13 +256,16 @@ Manual clear method: Reload the dashboard or select a reporting period to reques
 
 ## Administrator account oversight and moderation cases
 
-The Account Oversight dashboard and escalated-case review contain private account
-identifiers, reports, evidence, appeal counts, and moderation history. They are
-queried from Supabase on each request and are never cached.
+The Account Oversight dashboard, escalated-case review, and Reports Inbox contain
+private account identifiers, reports, immutable report-time content snapshots,
+evidence, appeal counts, and moderation history. They are queried from Supabase
+on each request and are never cached. Report-time snapshots preserve the
+allowlisted content fields and bounded parent context captured when the report
+was submitted; they do not include private-message content or uploaded files.
 
 ```text
 Feature: System Administrator Account Oversight
-Data fetched: Community account status and history, investigation decisions, restrictions, reports, evidence, appeals, and audit details
+Data fetched: Community account status and history, investigation decisions, restrictions, reports, report-time content snapshots, appeals, and audit details
 Change frequency: Changes whenever an account, appeal, restriction, investigation, or decision is recorded
 Visibility: Account status and moderation history are available to active administrators, moderators, and Tourism Officers through server-authorized endpoints; escalated case details remain System Administrator-only
 Freshness: Fetch current database state when opening or refreshing the dashboard or case
@@ -161,7 +277,7 @@ Cache key: None
 TTL: None
 Offline behavior: No offline account-management data or decisions
 Security notes: Service-role reads require an active staff role; Moderator status actions are limited to suspensions and permanent bans, Tourism Officers use the separate suspension-review workflow, and administrator-only decisions remain protected by server and database checks; RLS denies direct status changes and audit-log edits
-Manual clear method: Reload Account Oversight or reopen the case to fetch current server data
+Manual clear method: Reload the Reports Inbox or reopen the account case to fetch current server data; report-time snapshots remain immutable
 ```
 
 ## Tourism-officer notification dropdown
@@ -223,9 +339,9 @@ immediately, so these responses use `private, no-store` and are not cached.
 
 ```text
 Feature: Admin-configured rewards and point rules
-Data fetched: Enabled reward catalog, point-award rules, and the current user's redeemed reward IDs
-Change frequency: Administrators may update settings; rewards may be redeemed at any time
-Visibility: Catalog is available only to signed-in users; point rules are administrator-only; redeemed IDs are user-specific
+Data fetched: Enabled reward catalog, point-award rules, blog-reading settings, and the current user's redeemed reward IDs
+Change frequency: Authorized staff may update settings; rewards may be redeemed at any time
+Visibility: Catalog and point rules are available to signed-in users; redeemed IDs are user-specific
 Freshness: Fetch from the authenticated APIs on page load; redeem and save operations write through to the database
 Stale behavior: Do not display stale catalog or redemption state; surface a retryable load error
 Missing-cache behavior: No cache; read the database directly
@@ -237,6 +353,30 @@ TTL: None
 Offline behavior: No redemption or settings save is reported as successful while offline
 Security notes: API responses are private and no-store; service-role database operations validate the user or administrator server-side
 Manual clear method: None; reload to fetch current server data
+```
+
+## Reward history and blog-reading progress
+
+Point history, redemption history, and section-level blog-reading progress are
+user-specific and change as rewards are earned or redeemed. These reads and
+progress writes use authenticated server endpoints and are deliberately never
+cached.
+
+```text
+Feature: Private reward histories and reading progress
+Data fetched: Paginated point awards, redemptions, current-day blog progress, and reading-rule settings
+Change frequency: Updated when points are awarded, rewards are redeemed, or a reader completes a visible text section
+Visibility: Private; the signed-in user can access only their own history and progress
+Freshness: Fetch current rows on page load; progress is written as visible sections are completed
+Stale behavior: Do not show stale history or progress; surface request failures
+Missing-cache behavior: Query the database directly
+Invalidation trigger: No cache; reload history or revisit the blog to fetch current server state
+Cache layer: None
+Cache key: None
+TTL: None
+Offline behavior: Do not claim a progress update or reward succeeded unless the server confirms it
+Security notes: Responses use private, no-store; user identity comes from the signed server session and daily awards are enforced atomically in the database
+Manual clear method: None; reload the page to fetch current data
 ```
 
 ## Public Tourist Spots
@@ -1057,6 +1197,32 @@ Security notes: Service-role read stays in server proxy; message is public and R
 Manual clear method: None; there is no cache
 ```
 
+## Profile photos and albums
+
+Profile photos and album data are loaded only when the Photos tab opens. Reads
+are user/profile scoped, use private `no-store` responses, and re-check profile
+visibility and block relationships on the server. Created albums store owned
+profile-media object paths; their public URLs are only returned after access
+has been authorized.
+
+```text
+Feature: Profile photos and albums
+Data fetched: Current profile and cover images, visible post photos, and the profile owner's photo albums
+Change frequency: Album creation or profile/cover photo changes
+Visibility: Owner, public-profile viewers, or approved followers according to profile privacy; blocked viewers are denied
+Freshness: Fetch albums without cache when the Photos tab is opened
+Stale behavior: Do not show stale album data after a failed read; show an explicit retry action
+Missing-cache behavior: No cache; read the authorized endpoint
+Invalidation trigger: No cache; reload albums after a successful creation
+Cache layer: None
+Cache key: None
+TTL: 0; API responses use private, no-store
+
+Offline behavior: Show the current-profile images and post photos already in memory; report album-load or upload errors
+Security notes: Album reads re-check profile visibility and blocks; album writes require the owner and verify every uploaded object is tracked to that user
+Manual clear method: Retry the album read; there is no persistent cache
+```
+
 ## Moderator account suspension reviews
 
 ```text
@@ -1082,13 +1248,16 @@ The dashboard's People, Stories, Places, and Events suggestions are ranked from
 the current database catalog and the signed-in user's selected interests and
 interactions. The recommendation endpoint does not cache its personalized
 response, so changed interests and a manual refresh take effect on the next
-request. People suggestions are shown only for accounts that share an interest
-with the viewer or have at least 10 followers; this keeps the set relevant
-without serving a stale popularity count.
+request. People suggestions are ranked by follower count and limited to four
+unique active public accounts per request, excluding the signed-in user,
+followed accounts, blocked accounts, and staff. Refresh excludes the currently
+displayed set to fetch the next eligible accounts when available. Selecting a
+person fetches their public profile and visibility-filtered content from the
+existing profile endpoint.
 
 ```text
 Feature: Personalized dashboard recommendations
-Data fetched: Published stories and events, active tourist destinations, active people and their public follower counts, selected interests, follows, blocks, reactions, favorites, views, dismissals, and destination ratings
+Data fetched: Published stories and events, active tourist destinations, active public people and follower counts, selected interests, follows, blocks, reactions, favorites, views, dismissals, and destination ratings; selected public profile details, follow counts, and visible posts
 Change frequency: Catalog, profile interests, social relationships, and user interactions
 Visibility: User-specific recommendations; underlying content remains subject to publication and account-status filters
 Freshness: Fetch current database records on dashboard load and manual refresh
@@ -1100,7 +1269,7 @@ Cache key: None
 TTL: None
 Offline behavior: No stale recommendation snapshot; retain the current screen and provide refresh
 Security notes: The endpoint requires the signed-in user and scopes interaction signals to that user; only active, published, approved records are considered
-Manual clear method: None; refresh performs a fresh database read
+Manual clear method: None; refresh performs a fresh database read, and closing the profile panel discards its in-memory details
 ```
 
 ### Stale-while-revalidate

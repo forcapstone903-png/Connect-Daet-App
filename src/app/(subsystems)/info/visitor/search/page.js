@@ -9,6 +9,7 @@ import UserTopHeader from '@/app/(subsystems)/info/components/user/UserTopHeader
 import UserProfileLink from '@/app/(subsystems)/info/components/user/UserProfileLink'
 import VisitorPagination, { useVisitorPage } from '@/app/(subsystems)/info/components/visitor/VisitorPagination'
 import { invalidateCachePrefix } from '@/lib/cache'
+import { DISCOVERY_SORTS_BY_TYPE, isDiscoveryFilterSupported, isDiscoverySortSupported } from '@/lib/discoveryFilters.mjs'
 import { useUserSearchSuggestions } from '@/lib/useUserSearchSuggestions'
 import VisitorBackButton from '@/app/(subsystems)/info/components/visitor/VisitorBackButton'
 import { Suspense } from 'react'
@@ -17,6 +18,21 @@ import styles from './SearchPage.module.css'
 const defaultSpotImage = 'https://images.unsplash.com/photo-1500530855697-b586d89ba3ee?auto=format&fit=crop&w=900&q=80'
 const popularSearches = ['Bagasbas Beach', 'Calaguas', 'Daet events', 'local food', 'travel stories']
 const BLOGS_PAGE_SIZE = 9
+const sortLabels = {
+  relevance: 'Recommended / Relevance',
+  recent: 'Newest',
+  popular: 'Most popular',
+  rated: 'Highest rated',
+  reviewed: 'Most reviewed',
+  liked: 'Most liked',
+  commented: 'Most commented',
+  viewed: 'Most viewed',
+  distance: 'Nearest',
+  mutual: 'Most mutual followers',
+  most_followed: 'Most followed',
+  active: 'Most active',
+  joined: 'Recently joined',
+}
 
 function SearchContent() {
   return <SearchContentView />
@@ -54,10 +70,13 @@ function SearchContentView() {
       return []
     }
   })
-  const [activeTab, setActiveTab] = useState(() => (['spots', 'events', 'blogs', 'threads'].includes(initialType) ? initialType : 'all'))
+  const [activeTab, setActiveTab] = useState(() => (['spots', 'events', 'blogs', 'threads', 'people', 'community'].includes(initialType) ? initialType : 'all'))
+  const shouldPaginateBlogs = searchPath === '/info/visitor/search' && activeTab === 'blogs'
+  const initialBlogPage = Math.max(1, Number.parseInt(searchParams?.get('page') || '1', 10) || 1)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [refreshKey, setRefreshKey] = useState(0)
+  const [blogTotal, setBlogTotal] = useState(0)
   const [isAuthenticated, setIsAuthenticated] = useState(false)
   const [followingIds, setFollowingIds] = useState(new Set())
   const [authorProfiles, setAuthorProfiles] = useState({})
@@ -90,17 +109,51 @@ function SearchContentView() {
     smartFollowing,
     smartSaved,
   ])
-  const [blogPage, setBlogPage] = useVisitorPage(blogPaginationKey)
+  const [blogPage, setBlogPage] = useVisitorPage(blogPaginationKey, initialBlogPage)
 
   useEffect(() => {
     const syncQueryFromHistory = () => {
-      setQuery(new URLSearchParams(window.location.search).get('q') || '')
+      const params = new URLSearchParams(window.location.search)
+      const nextType = params.get('type') || ''
+      const nextQuery = params.get('q') || ''
+      const nextTab = ['spots', 'events', 'blogs', 'threads', 'people', 'community'].includes(nextType) ? nextType : 'all'
+      const nextCategories = String(params.get('categories') || '').split(',').map((value) => value.trim()).filter(Boolean).slice(0, 10)
+      const nextLocation = params.get('location') || ''
+      const nextSort = params.get('sort') || 'relevance'
+      const nextDate = params.get('date') || 'all'
+      const nextFree = params.get('free') === '1'
+      const nextFollowing = params.get('following') === '1' && isAuthenticated
+      const nextSaved = params.get('saved') === '1' && isAuthenticated
+      const nextPage = Math.max(1, Number.parseInt(params.get('page') || '1', 10) || 1)
+
+      setQuery(nextQuery)
+      setActiveTab(nextTab)
+      setSmartCategories(nextCategories)
+      setSmartLocation(nextLocation)
+      setSmartSort(nextSort)
+      setSmartDate(nextDate)
+      setSmartFree(nextFree)
+      setSmartFollowing(nextFollowing)
+      setSmartSaved(nextSaved)
+      setBlogPage(nextPage, JSON.stringify([
+        nextQuery,
+        nextTab,
+        nextType,
+        refreshKey,
+        nextCategories,
+        nextLocation,
+        nextSort,
+        nextDate,
+        nextFree,
+        nextFollowing,
+        nextSaved,
+      ]))
       setSearchFocused(false)
     }
 
     window.addEventListener('popstate', syncQueryFromHistory)
     return () => window.removeEventListener('popstate', syncQueryFromHistory)
-  }, [])
+  }, [isAuthenticated, refreshKey, setBlogPage])
 
   useEffect(() => {
     let active = true
@@ -127,20 +180,25 @@ function SearchContentView() {
   useEffect(() => {
     const timer = window.setTimeout(() => {
       const params = new URLSearchParams()
+      const filterType = activeTab === 'community' ? 'all' : activeTab
       if (query.trim()) params.set('q', query.trim())
       if (activeTab !== 'all') params.set('type', activeTab)
-      if (smartLocation) params.set('location', smartLocation)
-      if (smartSort !== 'relevance') params.set('sort', smartSort)
-      if (smartDate !== 'all') params.set('date', smartDate)
-      if (smartFree) params.set('free', '1')
-      if (smartFollowing) params.set('following', '1')
-      if (smartSaved) params.set('saved', '1')
-      if (smartCategories.length) params.set('categories', smartCategories.join(','))
+      if (isDiscoveryFilterSupported(filterType, 'location') && smartLocation) params.set('location', smartLocation)
+      const selectedSort = isDiscoverySortSupported(filterType, smartSort) ? smartSort : 'relevance'
+      if (selectedSort !== 'relevance') params.set('sort', selectedSort)
+      if (isDiscoveryFilterSupported(filterType, 'date') && smartDate !== 'all') params.set('date', smartDate)
+      if (isDiscoveryFilterSupported(filterType, 'free') && smartFree) params.set('free', '1')
+      if (isDiscoveryFilterSupported(filterType, 'following') && smartFollowing && isAuthenticated) params.set('following', '1')
+      if (isDiscoveryFilterSupported(filterType, 'saved') && smartSaved && isAuthenticated) params.set('saved', '1')
+      if (isDiscoveryFilterSupported(filterType, 'category') && smartCategories.length) params.set('categories', smartCategories.join(','))
+      if (shouldPaginateBlogs && blogPage > 1) params.set('page', String(blogPage))
       const nextUrl = `${searchPath}${params.toString() ? `?${params}` : ''}`
-      router.replace(nextUrl, { scroll: false })
+      const currentParams = searchParams.toString()
+      const currentUrl = `${pathname}${currentParams ? `?${currentParams}` : ''}`
+      if (currentUrl !== nextUrl) window.history.replaceState(null, '', nextUrl)
     }, 300)
     return () => window.clearTimeout(timer)
-  }, [query, activeTab, smartLocation, smartSort, smartDate, smartFree, smartFollowing, smartSaved, smartCategories, router, searchPath])
+  }, [query, activeTab, smartLocation, smartSort, smartDate, smartFree, smartFollowing, smartSaved, smartCategories, shouldPaginateBlogs, blogPage, isAuthenticated, pathname, router, searchParams, searchPath])
 
   useEffect(() => {
     const handleLiveSearch = (event) => {
@@ -202,6 +260,7 @@ function SearchContentView() {
       setError('')
       try {
         const q = query.trim().toLowerCase()
+        const filterType = activeTab === 'community' ? 'all' : activeTab
         const hasSmartFilters = smartCategories.length > 0
           || Boolean(smartLocation)
           || smartSort !== 'relevance'
@@ -209,6 +268,48 @@ function SearchContentView() {
           || smartFree
           || smartFollowing
           || smartSaved
+        if (shouldPaginateBlogs) {
+          const discoveryParams = new URLSearchParams({
+            type: 'blogs',
+            q: query.trim(),
+            sort: isDiscoverySortSupported('blogs', smartSort) ? smartSort : 'relevance',
+            page: String(blogPage),
+            pageSize: String(BLOGS_PAGE_SIZE),
+          })
+          if (isDiscoveryFilterSupported('blogs', 'category') && smartCategories.length) {
+            discoveryParams.set('categories', smartCategories.join(','))
+          }
+          if (isDiscoveryFilterSupported('blogs', 'location') && smartLocation) {
+            discoveryParams.set('location', smartLocation)
+          }
+          if (smartFollowing && isAuthenticated) discoveryParams.set('following', '1')
+          if (smartSaved && isAuthenticated) discoveryParams.set('saved', '1')
+
+          const response = await fetch(`/info/api/user/discover?${discoveryParams}`, {
+            credentials: 'same-origin',
+            cache: 'no-store',
+          })
+          const result = await response.json().catch(() => ({}))
+          if (!active) return
+          if (!response.ok || !result.success) throw new Error(result.message || 'Unable to load blog results.')
+          const blogs = result.blogs || []
+          setResults({
+            spots: [],
+            events: [],
+            blogs,
+            threads: [],
+            users: [],
+            userContent: [],
+            userComments: [],
+            forumComments: [],
+            mentions: [],
+          })
+          setBlogTotal(Number(result.count) || 0)
+          setBlogPage(result.pagination?.page || 1)
+          setLoading(false)
+          return
+        }
+
         if (hasSmartFilters) {
           const discoveryParams = new URLSearchParams({
             type: activeTab === 'spots' ? 'spots'
@@ -218,14 +319,14 @@ function SearchContentView() {
                     : activeTab === 'people' ? 'people'
                       : 'all',
             q: query.trim(),
-            sort: smartSort,
-            date: smartDate,
-            location: smartLocation,
-            categories: smartCategories.join(','),
+            sort: isDiscoverySortSupported(filterType, smartSort) ? smartSort : 'relevance',
           })
-          if (smartFree) discoveryParams.set('free', '1')
-          if (smartFollowing) discoveryParams.set('following', '1')
-          if (smartSaved) discoveryParams.set('saved', '1')
+          if (isDiscoveryFilterSupported(filterType, 'date')) discoveryParams.set('date', smartDate)
+          if (isDiscoveryFilterSupported(filterType, 'location') && smartLocation) discoveryParams.set('location', smartLocation)
+          if (isDiscoveryFilterSupported(filterType, 'category') && smartCategories.length) discoveryParams.set('categories', smartCategories.join(','))
+          if (isDiscoveryFilterSupported(filterType, 'free') && smartFree) discoveryParams.set('free', '1')
+          if (isDiscoveryFilterSupported(filterType, 'following') && smartFollowing && isAuthenticated) discoveryParams.set('following', '1')
+          if (isDiscoveryFilterSupported(filterType, 'saved') && smartSaved && isAuthenticated) discoveryParams.set('saved', '1')
           const response = await fetch(`/info/api/user/discover?${discoveryParams}`, {
             credentials: 'same-origin',
             cache: 'no-store',
@@ -249,7 +350,7 @@ function SearchContentView() {
         }
 
         if (!q) {
-          if (initialType === 'blogs') {
+          if (activeTab === 'blogs') {
             const { data: blogs, error: blogsError } = await supabase
               .from('info_blogs')
               .select('id, created_by, title, excerpt, featured_image, images, category, published_at, created_at')
@@ -404,7 +505,7 @@ function SearchContentView() {
       active = false
       clearTimeout(debounceTimer)
     }
-  }, [query, refreshKey, initialType, activeTab, smartCategories, smartLocation, smartSort, smartDate, smartFree, smartFollowing, smartSaved])
+  }, [query, refreshKey, activeTab, smartCategories, smartLocation, smartSort, smartDate, smartFree, smartFollowing, smartSaved, shouldPaginateBlogs, blogPage, isAuthenticated, setBlogPage])
 
   const handleSubmit = (e) => {
     e.preventDefault()
@@ -461,27 +562,28 @@ function SearchContentView() {
     : recentSearches.length ? recentSearches : popularSearches
 
   const communityCount = results.users.length + results.userContent.length + results.userComments.length + results.mentions.length
-  const totalCount = results.spots.length + results.events.length + results.blogs.length + results.threads.length + communityCount
-  const isBrowsingBlogs = initialType === 'blogs' && !query.trim()
+  const blogResultCount = shouldPaginateBlogs ? blogTotal : results.blogs.length
+  const totalCount = results.spots.length + results.events.length + blogResultCount + results.threads.length + communityCount
+  const isBrowsingBlogs = activeTab === 'blogs' && !query.trim()
   const isVisitorBlogDirectory = pathname.startsWith('/info/visitor/') && isBrowsingBlogs
-  const shouldPaginateBlogs = searchPath === '/info/visitor/search' && activeTab === 'blogs'
-  const blogPageCount = Math.max(1, Math.ceil(results.blogs.length / BLOGS_PAGE_SIZE))
+  const blogPageCount = Math.max(1, Math.ceil(blogResultCount / BLOGS_PAGE_SIZE))
   const currentBlogPage = Math.min(blogPage, blogPageCount)
   const visibleBlogs = activeTab === 'all'
     ? results.blogs.slice(0, 4)
-    : shouldPaginateBlogs
-      ? results.blogs.slice((currentBlogPage - 1) * BLOGS_PAGE_SIZE, currentBlogPage * BLOGS_PAGE_SIZE)
-      : results.blogs
+    : results.blogs
 
   const tabs = [
     { id: 'all', label: 'All', count: totalCount },
     { id: 'spots', label: 'Destinations', count: results.spots.length },
     { id: 'events', label: 'Events', count: results.events.length },
-    { id: 'blogs', label: 'Blogs', count: results.blogs.length },
+    { id: 'blogs', label: 'Blogs', count: blogResultCount },
     { id: 'threads', label: 'Forums', count: results.threads.length },
     { id: 'people', label: 'People', count: results.users.length },
     { id: 'community', label: 'Community', count: communityCount },
   ]
+  const filterType = activeTab === 'community' ? 'all' : activeTab
+  const availableSorts = DISCOVERY_SORTS_BY_TYPE[filterType] || DISCOVERY_SORTS_BY_TYPE.all
+  const selectedSort = availableSorts.includes(smartSort) ? smartSort : 'relevance'
 
   const formatDate = (value) => {
     if (!value) return ''
@@ -753,62 +855,63 @@ function SearchContentView() {
             )}
             </div>
           </div>
+        </header>
 
-          {showFilters && (
-            <div className="mt-3 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm lg:mx-auto lg:max-w-3xl">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="mr-1 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">Category</span>
-                {['Travel', 'Food', 'Culture', 'Adventure', 'Events', 'Beach', 'Nature', 'Historical', 'Restaurant', 'Hotel'].map((category) => (
-                  <button
-                    key={category}
-                    type="button"
-                    aria-pressed={smartCategories.includes(category)}
-                    onClick={() => setSmartCategories((current) => current.includes(category) ? current.filter((value) => value !== category) : [...current, category])}
-                    className={`rounded-full border px-3 py-1.5 text-xs font-bold ${smartCategories.includes(category) ? 'border-teal-700 bg-teal-700 text-white' : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-teal-300'}`}
-                  >
-                    {category}
-                  </button>
-                ))}
-              </div>
+        {showFilters && (
+          <div className="mb-4 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm lg:mx-auto lg:max-w-3xl">
+              {isDiscoveryFilterSupported(filterType, 'category') && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="mr-1 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">Category</span>
+                  {['Travel', 'Food', 'Culture', 'Adventure', 'Events', 'Beach', 'Nature', 'Historical', 'Restaurant', 'Hotel'].map((category) => (
+                    <button
+                      key={category}
+                      type="button"
+                      aria-pressed={smartCategories.includes(category)}
+                      onClick={() => setSmartCategories((current) => current.includes(category) ? current.filter((value) => value !== category) : [...current, category])}
+                      className={`rounded-full border px-3 py-1.5 text-xs font-bold ${smartCategories.includes(category) ? 'border-teal-700 bg-teal-700 text-white' : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-teal-300'}`}
+                    >
+                      {category}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
                 <label className="text-xs font-bold text-slate-600">Sort
-                  <select value={smartSort} onChange={(event) => setSmartSort(event.target.value)} className="mt-1 min-h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium text-slate-800">
-                    <option value="relevance">Recommended / Relevance</option>
-                    <option value="recent">Newest</option>
-                    <option value="popular">Most popular</option>
-                    <option value="rated">Highest rated</option>
-                    <option value="reviewed">Most reviewed</option>
-                    <option value="liked">Most liked</option>
-                    <option value="commented">Most commented</option>
-                    <option value="viewed">Most viewed</option>
-                    <option value="distance">Nearest</option>
-                    <option value="mutual">Most mutual followers</option>
-                    <option value="most_followed">Most followed</option>
-                    <option value="active">Most active</option>
-                    <option value="joined">Recently joined</option>
+                  <select value={selectedSort} onChange={(event) => setSmartSort(event.target.value)} className="mt-1 min-h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium text-slate-800">
+                    {availableSorts.map((sort) => <option key={sort} value={sort}>{sortLabels[sort]}</option>)}
                   </select>
                 </label>
-                <label className="text-xs font-bold text-slate-600">Location
-                  <input value={smartLocation} onChange={(event) => setSmartLocation(event.target.value)} placeholder="City or municipality" className="mt-1 min-h-10 w-full rounded-xl border border-slate-200 px-3 text-sm font-medium" />
-                </label>
-                <label className="text-xs font-bold text-slate-600">Event date
-                  <select value={smartDate} onChange={(event) => setSmartDate(event.target.value)} className="mt-1 min-h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium text-slate-800">
-                    <option value="all">Any date</option>
-                    <option value="today">Today</option>
-                    <option value="week">This week</option>
-                    <option value="month">This month</option>
-                  </select>
-                </label>
+                {isDiscoveryFilterSupported(filterType, 'location') && (
+                  <label className="text-xs font-bold text-slate-600">{filterType === 'blogs' ? 'Author location' : 'Location'}
+                    <input value={smartLocation} onChange={(event) => setSmartLocation(event.target.value)} placeholder="City or municipality" className="mt-1 min-h-10 w-full rounded-xl border border-slate-200 px-3 text-sm font-medium" />
+                  </label>
+                )}
+                {isDiscoveryFilterSupported(filterType, 'date') && (
+                  <label className="text-xs font-bold text-slate-600">Event date
+                    <select value={smartDate} onChange={(event) => setSmartDate(event.target.value)} className="mt-1 min-h-10 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium text-slate-800">
+                      <option value="all">Any date</option>
+                      <option value="today">Today</option>
+                      <option value="week">This week</option>
+                      <option value="month">This month</option>
+                    </select>
+                  </label>
+                )}
                 <div className="flex flex-wrap content-end gap-2">
-                  <label className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 px-3 text-xs font-bold text-slate-700">
-                    <input type="checkbox" checked={smartFree} onChange={(event) => setSmartFree(event.target.checked)} />Free events
-                  </label>
-                  <label className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 px-3 text-xs font-bold text-slate-700">
-                    <input type="checkbox" checked={smartFollowing} onChange={(event) => setSmartFollowing(event.target.checked)} />Following
-                  </label>
-                  <label className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 px-3 text-xs font-bold text-slate-700">
-                    <input type="checkbox" checked={smartSaved} onChange={(event) => setSmartSaved(event.target.checked)} />Saved
-                  </label>
+                  {isDiscoveryFilterSupported(filterType, 'free') && (
+                    <label className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 px-3 text-xs font-bold text-slate-700">
+                      <input type="checkbox" checked={smartFree} onChange={(event) => setSmartFree(event.target.checked)} />Free events
+                    </label>
+                  )}
+                  {isDiscoveryFilterSupported(filterType, 'following') && (
+                    <label className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 px-3 text-xs font-bold text-slate-700">
+                      <input type="checkbox" checked={smartFollowing && isAuthenticated} disabled={!isAuthenticated} title={!isAuthenticated ? 'Log in to filter by followed accounts' : undefined} onChange={(event) => setSmartFollowing(event.target.checked)} />Following
+                    </label>
+                  )}
+                  {isDiscoveryFilterSupported(filterType, 'saved') && (
+                    <label className="inline-flex min-h-10 items-center gap-2 rounded-xl border border-slate-200 px-3 text-xs font-bold text-slate-700">
+                      <input type="checkbox" checked={smartSaved && isAuthenticated} disabled={!isAuthenticated} title={!isAuthenticated ? 'Log in to filter saved stories' : undefined} onChange={(event) => setSmartSaved(event.target.checked)} />Saved
+                    </label>
+                  )}
                 </div>
               </div>
               <div className="mt-3 flex items-center justify-between gap-2">
@@ -829,9 +932,8 @@ function SearchContentView() {
                   Clear all
                 </button>
               </div>
-            </div>
-          )}
-        </header>
+          </div>
+        )}
         {followNotice && <p role="status" aria-live="polite" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800">{followNotice}</p>}
 
         {/* Search Results Header */}
@@ -1111,7 +1213,7 @@ function SearchContentView() {
               <section>
                 <h2 className={`mb-3 flex items-center gap-2 text-xs font-black uppercase tracking-[0.16em] text-teal-700 ${isVisitorBlogDirectory ? styles.blogResultsHeading : ''}`}>
                   <Newspaper className="h-4 w-4" />
-                  {isVisitorBlogDirectory ? 'Stories' : 'Blogs'} ({results.blogs.length})
+                  {isVisitorBlogDirectory ? 'Stories' : 'Blogs'} ({blogResultCount})
                 </h2>
                 <div className={isVisitorBlogDirectory ? `${styles.blogCardGrid} ${styles.blogResultsGrid}` : 'usr-card space-y-1.5 p-1.5'}>
                   {visibleBlogs.map((blog, index) => {
@@ -1179,7 +1281,7 @@ function SearchContentView() {
                 {shouldPaginateBlogs && (
                   <VisitorPagination
                     page={currentBlogPage}
-                    totalItems={results.blogs.length}
+                    totalItems={blogResultCount}
                     pageSize={BLOGS_PAGE_SIZE}
                     onPageChange={setBlogPage}
                     itemLabel="blogs"

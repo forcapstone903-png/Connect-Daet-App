@@ -1,12 +1,12 @@
 // components/MediaUpload.js
 'use client';
 
-import { useState, useRef } from 'react';
+import { forwardRef, useImperativeHandle, useState, useRef } from 'react';
 import { Image, Paperclip, Video } from 'lucide-react';
 import { trimLetterboxBars } from '@/lib/imageTrim';
 import { compressImage } from '@/lib/compressImage';
 
-export default function MediaUpload({ 
+const MediaUpload = forwardRef(function MediaUpload({
   bucket, 
   folder, 
   onUploadComplete, 
@@ -23,7 +23,7 @@ export default function MediaUpload({
   // were baked into the file so they cannot show up beside the photo.
   trimLetterbox = false,
   acceptTypes = "image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm"
-}) {
+}, ref) {
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [mediaPreview, setMediaPreview] = useState(existingMediaUrl || null);
@@ -164,6 +164,10 @@ export default function MediaUpload({
     }
   };
 
+  useImperativeHandle(ref, () => ({
+    uploadFile: (file) => uploadMedia(file),
+  }));
+
   const handleFileSelect = (e) => {
     const file = e.target.files[0];
     if (file) {
@@ -284,4 +288,6 @@ export default function MediaUpload({
       ) : null}
     </div>
   );
-}
+});
+
+export default MediaUpload;

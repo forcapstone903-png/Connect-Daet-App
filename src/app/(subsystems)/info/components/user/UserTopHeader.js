@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom'
 import Link from 'next/link'
 import Form from 'next/form'
 import { usePathname, useRouter } from 'next/navigation'
-import { Archive, Bell, BellRing, CalendarDays, ChevronLeft, FilePenLine, Heart, LogOut, Mail, Menu, MessageCircle, MessageSquare, Megaphone, Search, Settings, ShieldAlert, Sparkles, Trophy, UserRound } from 'lucide-react'
+import { Archive, Bell, BellRing, CalendarDays, ChevronLeft, FilePenLine, Heart, LogOut, Mail, Menu, MessageCircle, MessageSquare, Megaphone, Moon, Newspaper, Search, Settings, ShieldAlert, Sparkles, Sun, Trophy, UserRound } from 'lucide-react'
 import { getStoredSessionObject } from '@/lib/authCookies'
 import { performLogout } from '@/lib/clientLogout'
 import { getCacheKey, invalidateCache } from '@/lib/cache'
@@ -62,9 +62,11 @@ function getMobileNavigationTitle(pathname) {
   const path = pathname.replace(/\/+$/, '') || '/'
   const titles = {
     '/info/user/announcements': 'Announcements',
-    '/info/user/blog-submissions': 'My blog posts',
+    '/info/user/blog-submissions': 'My contents',
     '/info/user/drafts': 'Drafts',
+    '/info/user/events': 'Events',
     '/info/user/feedback': 'Feedback',
+    '/info/user/forums': 'Forums',
     '/info/user/messaging': 'Messages',
     '/info/user/messaging/archived': 'Archived messages',
     '/info/user/notifications': 'Notifications',
@@ -77,6 +79,7 @@ function getMobileNavigationTitle(pathname) {
     '/info/user/saved': 'Saved items',
     '/info/user/search': 'Search',
     '/info/user/settings': 'Settings',
+    '/info/user/tourist-spots': 'Places',
     '/info/visitor/events': 'Events',
     '/info/visitor/forum': 'Forums',
     '/info/visitor/search': 'Search',
@@ -87,6 +90,7 @@ function getMobileNavigationTitle(pathname) {
   if (/^\/info\/user\/blogs\/new$/.test(path)) return 'Create post'
   if (/^\/info\/user\/blogs\/[^/]+\/edit$/.test(path)) return 'Edit post'
   if (/^\/info\/user\/blogs\/[^/]+$/.test(path) || /^\/info\/visitor\/blog\/[^/]+$/.test(path)) return 'Blog post'
+  if (/^\/info\/user\/tourist-spots\/[^/]+$/.test(path)) return 'Place'
   if (/^\/info\/user\/forums\/[^/]+$/.test(path) || /^\/info\/visitor\/forum\/[^/]+$/.test(path)) return 'Forum'
   if (/^\/info\/user\/events\/[^/]+$/.test(path) || /^\/info\/visitor\/events\/[^/]+$/.test(path)) return 'Event'
   if (/^\/info\/visitor\/tourist-spots\/[^/]+$/.test(path)) return 'Place'
@@ -111,6 +115,9 @@ function getMobileBackHref(pathname) {
   if (/^\/info\/user\/messaging\/[^/]+\/pinned$/.test(path)) return path.replace(/\/pinned$/, '')
   if (path.startsWith('/info/user/messaging/')) return '/info/user/messaging'
   if (path.startsWith('/info/user/profile/')) return '/info/user/profile'
+  if (path !== '/info/user/events/calendar' && /^\/info\/user\/events\/[^/]+$/.test(path)) return '/info/user/events'
+  if (/^\/info\/user\/forums\/[^/]+$/.test(path)) return '/info/user/forums'
+  if (/^\/info\/user\/tourist-spots\/[^/]+$/.test(path)) return '/info/user/tourist-spots'
   if (/^\/info\/user\/blogs\/[^/]+\/edit$/.test(path)) return path.replace(/\/edit$/, '')
   return '/info/user/dashboard'
 }
@@ -863,37 +870,49 @@ export default function UserTopHeader({
                   </span>
                 </Link>
                 <div className="border-b border-slate-200 py-2">
-                  <Link role="menuitem" href="/info/user/events/calendar" onClick={() => setProfileMenuOpen(false)} className="flex min-h-11 items-center gap-3 px-4 text-sm transition hover:bg-slate-100">
-                    <CalendarDays className="h-4 w-4 text-teal-600" />
-                    <span>Event Calendar</span>
-                  </Link>
-                  <Link role="menuitem" href="/info/user/messaging" onClick={() => setProfileMenuOpen(false)} className="flex min-h-11 items-center gap-3 px-4 text-sm transition hover:bg-slate-100">
-                    <MessageCircle className={`h-4 w-4 ${unreadMessages > 0 ? 'text-sky-600' : 'text-slate-500'}`} />
-                    <span className="flex-1">{t('common.messages')}</span>
-                    {unreadMessages > 0 && <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1.5 text-[10px] font-bold leading-none text-white">{unreadMessages > 99 ? '99+' : unreadMessages}</span>}
-                  </Link>
-                  <Link role="menuitem" href="/info/user/drafts" onClick={() => setProfileMenuOpen(false)} className="flex min-h-11 items-center gap-3 px-4 text-sm transition hover:bg-slate-100">
-                    <FilePenLine className="h-4 w-4 text-slate-500" />
-                    <span>Drafts</span>
-                  </Link>
-                  <Link role="menuitem" href="/info/user/blog-submissions" onClick={() => setProfileMenuOpen(false)} className="flex min-h-11 items-center gap-3 px-4 text-sm transition hover:bg-slate-100">
-                    <FilePenLine className="h-4 w-4 text-blue-600" />
-                    <span>My blog posts</span>
-                  </Link>
-                  <button
-                    ref={appearanceTriggerRef}
-                    role="menuitem"
-                    type="button"
-                    onClick={openAppearance}
-                    aria-haspopup="dialog"
-                    className="flex min-h-11 w-full items-center gap-3 px-4 text-left text-sm transition hover:bg-slate-100"
-                  >
-                    <Sparkles className="h-4 w-4 text-slate-500" />
-                    <span className="flex-1">{t('settings.nav.appearance')}</span>
-                  </button>
+                  <div className="flex min-h-11 items-center gap-2 px-4 text-sm transition hover:bg-slate-100">
+                    <button
+                      ref={appearanceTriggerRef}
+                      role="menuitem"
+                      type="button"
+                      onClick={openAppearance}
+                      aria-haspopup="dialog"
+                      className="flex min-h-11 min-w-0 flex-1 items-center gap-3 text-left"
+                    >
+                      <Sparkles className="h-4 w-4 shrink-0 text-slate-500" />
+                      <span className="truncate">{t('settings.nav.appearance')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={resolvedTheme === 'dark'}
+                      aria-label={`${t('settings.appearance.theme')}: ${t(resolvedTheme === 'dark' ? 'settings.appearance.dark' : 'settings.appearance.light')}`}
+                      onClick={() => updateSettings({ theme: resolvedTheme === 'dark' ? 'light' : 'dark' })}
+                      className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${resolvedTheme === 'dark' ? 'bg-blue-600 text-white hover:bg-blue-700' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                    >
+                      {resolvedTheme === 'dark'
+                        ? <Moon className="h-3.5 w-3.5" aria-hidden="true" />
+                        : <Sun className="h-3.5 w-3.5" aria-hidden="true" />}
+                      {t(resolvedTheme === 'dark' ? 'settings.appearance.dark' : 'settings.appearance.light')}
+                    </button>
+                  </div>
                   <Link role="menuitem" href="/info/user/settings" onClick={() => setProfileMenuOpen(false)} className="flex min-h-11 items-center gap-3 px-4 text-sm transition hover:bg-slate-100">
                     <Settings className="h-4 w-4 text-slate-500" />
                     <span>{t('common.settings')}</span>
+                  </Link>
+                </div>
+                <div className="border-b border-slate-200 py-2">
+                  <Link role="menuitem" href="/info/user/drafts" onClick={() => setProfileMenuOpen(false)} className="flex min-h-11 items-center gap-3 px-4 text-sm transition hover:bg-slate-100">
+                    <FilePenLine className="h-4 w-4 text-slate-500" />
+                    <span>{t('common.drafts')}</span>
+                  </Link>
+                  <Link role="menuitem" href="/info/user/events/calendar" onClick={() => setProfileMenuOpen(false)} className="flex min-h-11 items-center gap-3 px-4 text-sm transition hover:bg-slate-100">
+                    <CalendarDays className="h-4 w-4 text-slate-500" />
+                    <span>{t('common.eventCalendar')}</span>
+                  </Link>
+                  <Link role="menuitem" href="/info/user/blog-submissions" onClick={() => setProfileMenuOpen(false)} className="flex min-h-11 items-center gap-3 px-4 text-sm transition hover:bg-slate-100">
+                    <Newspaper className="h-4 w-4 text-slate-500" />
+                    <span>{t('common.myContents')}</span>
                   </Link>
                 </div>
                 <div className="p-2">

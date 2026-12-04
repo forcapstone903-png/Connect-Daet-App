@@ -7,6 +7,7 @@ import { supabase } from '@/lib/supabase';
 import { Icon } from '@/app/(subsystems)/info/components/Icon';
 import { hasAdminAccess } from '@/lib/adminRoles'
 import { getStoredSession } from '@/lib/authCookies';
+import { getAnnouncementExpiresAt, getEffectiveAnnouncementStatus } from '@/lib/announcementLifecycle.mjs'
 import ConfirmationModal from '@/app/(subsystems)/info/components/ConfirmationModal';
 import MediaUpload from '@/app/(subsystems)/info/components/MediaUpload';
 import {
@@ -94,7 +95,6 @@ export default function AdminAnnouncementPage() {
     status: 'published',
     audience: 'all',
     scheduled_for: '',
-    expires_at: '',
     image_url: '',
     video_url: '',
   });
@@ -106,8 +106,6 @@ export default function AdminAnnouncementPage() {
   // Stats
   const [stats, setStats] = useState({
     total: 0,
-    active: 0,
-    critical: 0,
     draft: 0,
     totalViews: 0,
     totalOpens: 0,
@@ -151,7 +149,8 @@ export default function AdminAnnouncementPage() {
       }));
 
       setAnnouncements(normalized);
-      setCurrentTime(Date.now());
+      const now = Date.now()
+      setCurrentTime(now)
 
       const announcementIds = normalized.map((announcement) => announcement.id).filter(Boolean);
       if (announcementIds.length) {
@@ -189,16 +188,12 @@ export default function AdminAnnouncementPage() {
         setEngagementByAnnouncement({});
       }
 
-      const active = normalized.filter((a) => a.status === 'published' && (!a.expires_at || new Date(a.expires_at) > new Date())).length;
-      const critical = normalized.filter((a) => a.severity === 'critical' && a.status === 'published').length;
       const draft = normalized.filter((a) => a.status === 'draft').length;
       const totalViews = normalized.reduce((sum, a) => sum + Number(a.view_count || 0), 0);
       const totalOpens = normalized.reduce((sum, a) => sum + Number(a.open_count || 0), 0);
 
       setStats({
         total: normalized.length,
-        active,
-        critical,
         draft,
         totalViews,
         totalOpens,
@@ -254,6 +249,19 @@ export default function AdminAnnouncementPage() {
     };
   }, [fetchAnnouncements, router]);
 
+  useEffect(() => {
+    const nextExpiry = announcements.reduce((nearest, announcement) => {
+      const expiresAt = Date.parse(announcement.expires_at || '')
+      return announcement.status === 'published' && Number.isFinite(expiresAt) && expiresAt > currentTime
+        ? Math.min(nearest, expiresAt)
+        : nearest
+    }, Number.POSITIVE_INFINITY)
+    if (!Number.isFinite(nextExpiry)) return undefined
+
+    const timer = window.setTimeout(() => setCurrentTime(Date.now()), Math.max(nextExpiry - Date.now() + 1, 0))
+    return () => window.clearTimeout(timer)
+  }, [announcements, currentTime])
+
   const filteredAnnouncements = useMemo(() => {
     let filtered = [...announcements];
 
@@ -264,7 +272,7 @@ export default function AdminAnnouncementPage() {
       filtered = filtered.filter(a => a.severity === filterSeverity);
     }
     if (filterStatus !== 'all') {
-      filtered = filtered.filter(a => a.status === filterStatus);
+      filtered = filtered.filter(a => getEffectiveAnnouncementStatus(a, currentTime) === filterStatus);
     }
     if (announcementView === 'scheduled') {
       filtered = filtered.filter((announcement) =>
@@ -272,7 +280,7 @@ export default function AdminAnnouncementPage() {
       );
     } else if (announcementView === 'history') {
       filtered = filtered.filter((announcement) =>
-        ['published', 'archived'].includes(announcement.status)
+        getEffectiveAnnouncementStatus(announcement, currentTime) === 'archived'
         && (!announcement.scheduled_for || new Date(announcement.scheduled_for).getTime() <= currentTime)
       );
     }
@@ -286,6 +294,13 @@ export default function AdminAnnouncementPage() {
 
     return filtered;
   }, [announcements, currentTime, filterType, filterSeverity, filterStatus, announcementView, searchQuery]);
+  const activeAnnouncementCount = announcements.filter(
+    (announcement) => getEffectiveAnnouncementStatus(announcement, currentTime) === 'published'
+  ).length
+  const criticalAnnouncementCount = announcements.filter(
+    (announcement) => announcement.severity === 'critical'
+      && getEffectiveAnnouncementStatus(announcement, currentTime) === 'published'
+  ).length
 
   const handleImageUpload = async (file) => {
     if (!file) return null;
@@ -332,6 +347,16 @@ export default function AdminAnnouncementPage() {
 
     try {
       const resolvedStatus = formData.scheduled_for && new Date(formData.scheduled_for) > new Date() ? 'draft' : formData.status;
+      const publishedAt = resolvedStatus === 'published'
+        ? editingAnnouncement?.status === 'published'
+          ? editingAnnouncement.published_at || new Date().toISOString()
+          : new Date().toISOString()
+        : null
+      const expiresAt = publishedAt
+        ? editingAnnouncement?.status === 'published'
+          ? editingAnnouncement.expires_at || getAnnouncementExpiresAt(publishedAt)
+          : getAnnouncementExpiresAt(publishedAt)
+        : null
       const announcementData = {
         title: formData.title.trim(),
         content: formData.content.trim(),
@@ -343,9 +368,9 @@ export default function AdminAnnouncementPage() {
         image_url: formData.image_url || null,
         video_url: formData.video_url || null,
         created_by: user?.user_id || user?.id,
-        published_at: resolvedStatus === 'published' ? new Date().toISOString() : null,
+        published_at: publishedAt,
+        expires_at: expiresAt,
         scheduled_for: formData.scheduled_for ? new Date(formData.scheduled_for).toISOString() : null,
-        expires_at: formData.expires_at ? new Date(formData.expires_at).toISOString() : null,
       };
 
       let result;
@@ -431,11 +456,13 @@ export default function AdminAnnouncementPage() {
 
   const handleToggleStatus = async (announcement, newStatus) => {
     try {
+      const publishedAt = newStatus === 'published' ? new Date().toISOString() : announcement.published_at
       const { error } = await supabase
         .from('info_announcements')
         .update({ 
           status: newStatus,
-          published_at: newStatus === 'published' ? new Date().toISOString() : announcement.published_at
+          published_at: publishedAt,
+          ...(newStatus === 'published' ? { expires_at: getAnnouncementExpiresAt(publishedAt) } : {}),
         })
         .eq('id', announcement.id);
       
@@ -461,7 +488,6 @@ export default function AdminAnnouncementPage() {
       status: 'published',
       audience: 'all',
       scheduled_for: '',
-      expires_at: '',
       image_url: '',
       video_url: '',
     });
@@ -479,7 +505,6 @@ export default function AdminAnnouncementPage() {
       status: announcement.status,
       audience: announcement.audience || 'all',
       scheduled_for: announcement.scheduled_for?.split('T')[0] || '',
-      expires_at: announcement.expires_at?.split('T')[0] || '',
       image_url: announcement.image_url || '',
       video_url: announcement.video_url || '',
     });
@@ -532,11 +557,6 @@ export default function AdminAnnouncementPage() {
     setPreviewAnnouncement(announcement);
   };
 
-  const isExpired = (expiresAt) => {
-    if (!expiresAt) return false;
-    return new Date(expiresAt) < new Date();
-  };
-
   if (loading) {
     return <AdminPageSkeleton variant="cards" rows={4} />;
   }
@@ -560,8 +580,8 @@ export default function AdminAnnouncementPage() {
 
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
           <AdminStatCard label="Total" value={stats.total} meta="All announcements" icon="notifications" />
-          <AdminStatCard label="Active" value={stats.active} meta="Currently published" icon="check" tone="success" />
-          <AdminStatCard label="Critical" value={stats.critical} meta="Published critical alerts" icon="warning" tone="danger" />
+          <AdminStatCard label="Active" value={activeAnnouncementCount} meta="Currently published" icon="check" tone="success" />
+          <AdminStatCard label="Critical" value={criticalAnnouncementCount} meta="Published critical alerts" icon="warning" tone="danger" />
           <AdminStatCard label="Draft" value={stats.draft} meta="Not yet published" icon="edit" tone="warning" />
           <AdminStatCard label="Views" value={stats.totalViews.toLocaleString()} meta="Total announcement views" icon="analytics" tone="violet" />
         </div>
@@ -611,7 +631,7 @@ export default function AdminAnnouncementPage() {
             <dl className="divide-y divide-slate-100">
               <div className="flex items-center justify-between gap-3 py-3 first:pt-0">
                 <dt className="text-sm text-slate-600">Active announcements</dt>
-                <dd className="font-bold tabular-nums text-slate-900">{stats.active}</dd>
+                <dd className="font-bold tabular-nums text-slate-900">{activeAnnouncementCount}</dd>
               </div>
               <div className="flex items-center justify-between gap-3 py-3">
                 <dt className="text-sm text-slate-600">Total opens</dt>
@@ -635,7 +655,7 @@ export default function AdminAnnouncementPage() {
               {[
                 ['all', 'All'],
                 ['scheduled', 'Scheduled'],
-                ['history', 'History'],
+                ['history', 'Archive'],
               ].map(([view, label]) => (
                 <button
                   key={view}
@@ -678,7 +698,7 @@ export default function AdminAnnouncementPage() {
 
           {announcementView !== 'all' && (
             <div className="flex items-center justify-between gap-3 border-b border-slate-100 bg-blue-50/60 px-4 py-3 text-xs text-blue-900 sm:px-5" role="status">
-              <span>{announcementView === 'scheduled' ? 'Showing future scheduled announcements.' : 'Showing published and archived announcement history.'}</span>
+              <span>{announcementView === 'scheduled' ? 'Showing future scheduled announcements.' : 'Showing archived announcements, including those expired after 24 hours.'}</span>
               <button type="button" onClick={() => setAnnouncementView('all')} className="shrink-0 font-semibold underline">Show all</button>
             </div>
           )}
@@ -697,7 +717,9 @@ export default function AdminAnnouncementPage() {
               {filteredAnnouncements.map((announcement) => {
               const typeConfig = getTypeConfig(announcement.announcement_type);
               const severityConfig = getSeverityConfig(announcement.severity);
-              const expired = isExpired(announcement.expires_at);
+              const effectiveStatus = getEffectiveAnnouncementStatus(announcement, currentTime);
+              const expiresAt = Date.parse(announcement.expires_at || '');
+              const expired = Number.isFinite(expiresAt) && expiresAt <= currentTime;
               
               return (
                 <article
@@ -723,7 +745,7 @@ export default function AdminAnnouncementPage() {
                       </AdminBadge>
                     </span>
                     <span className="absolute right-2 top-2">
-                      <AdminBadge status={announcement.status} dot>{announcement.status}</AdminBadge>
+                      <AdminBadge status={effectiveStatus} dot>{effectiveStatus}</AdminBadge>
                     </span>
                     {expired ? <span className="absolute bottom-2 left-2"><AdminBadge tone="neutral">Expired</AdminBadge></span> : null}
                   </div>
@@ -741,9 +763,9 @@ export default function AdminAnnouncementPage() {
                           <span aria-hidden="true">···</span>
                         </summary>
                         <div className="absolute right-0 top-8 z-20 min-w-36 rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
-                          {announcement.status === 'published' ? (
+                          {effectiveStatus === 'published' ? (
                             <button type="button" onClick={() => handleToggleStatus(announcement, 'archived')} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-50"><Icon name="save" className="h-3.5 w-3.5" />Archive</button>
-                          ) : announcement.status === 'draft' ? (
+                          ) : ['draft', 'archived'].includes(effectiveStatus) && announcement.status !== 'published' ? (
                             <button type="button" onClick={() => handleToggleStatus(announcement, 'published')} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-green-700 hover:bg-green-50"><Icon name="check" className="h-3.5 w-3.5" />Publish</button>
                           ) : null}
                           <button type="button" onClick={() => setShowDeleteConfirm(announcement)} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold text-red-700 hover:bg-red-50"><Icon name="delete" className="h-3.5 w-3.5" />Delete</button>
@@ -961,7 +983,7 @@ export default function AdminAnnouncementPage() {
                     onChange={(e) => setFormData({ ...formData, status: e.target.value })}
                     className="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-sky-500"
                   >
-                    {STATUS_OPTIONS.filter(s => s.value !== 'archived').map(stat => (
+                    {STATUS_OPTIONS.filter(s => s.value !== 'archived' || editingAnnouncement?.status === 'archived').map(stat => (
                       <option key={stat.value} value={stat.value}>{stat.label}</option>
                     ))}
                   </select>
@@ -980,18 +1002,9 @@ export default function AdminAnnouncementPage() {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-sm font-medium text-slate-700 mb-1">
-                  Expiration Date (Optional)
-                </label>
-                <input
-                  type="date"
-                  value={formData.expires_at}
-                  onChange={(e) => setFormData({ ...formData, expires_at: e.target.value })}
-                  className="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-sky-500"
-                />
-                <p className="text-xs text-slate-400 mt-1">Leave empty for no expiration</p>
-              </div>
+              <p className="rounded-xl bg-sky-50 px-4 py-3 text-sm text-sky-800">
+                Published announcements stay visible for 24 hours, then move to the staff archive.
+              </p>
               
               <div className="flex justify-end gap-3 pt-4 border-t border-gray-100">
                 <button
@@ -1080,7 +1093,7 @@ export default function AdminAnnouncementPage() {
 
               <div className="mt-4 flex items-center justify-between text-xs text-slate-500">
                 <span>Created: {formatDate(previewAnnouncement.created_at)}</span>
-                <span>Expires: {previewAnnouncement.expires_at ? formatDate(previewAnnouncement.expires_at) : 'No expiration'}</span>
+                <span>Expires: {previewAnnouncement.expires_at ? formatDate(previewAnnouncement.expires_at) : '24 hours after publishing'}</span>
               </div>
             </div>
           </div>

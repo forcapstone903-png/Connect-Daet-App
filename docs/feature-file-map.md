@@ -78,8 +78,8 @@ Use it with [README.md](../README.md) and the route-level files for details.
 | Push subscription and browser prompt | `src/components/PushNotificationPrompt.js`, `src/components/EnableNotificationsButton.js`, `src/lib/pushNotifications.js`, `src/lib/pushSubscriptionValidation.mjs`, `public/sw.js` |
 | Staff notification scope | `src/lib/adminNotifications.js`, `src/lib/staffNotificationScope.mjs`, `src/lib/staffNotificationWidget.mjs`, `src/lib/notificationAudience.js`, `src/lib/notificationBellUtils.mjs` |
 | Alert delivery | `src/lib/alerts.mjs`, `src/lib/alertsServer.js`, `src/lib/useAlertFeed.js`, migrations `098`, `038`-`040`, `043` |
-| Supabase push edge function | `supabase/functions/push/index.ts`, `supabase/functions/push/README.md` |
-| Deployment documentation | `docs/notification-delivery.md`, `docs/web-push-vite-setup.md`, `supabase/README.md`, `public/sw.js` |
+| Supabase push edge function | `supabase/functions/push/index.ts`, `docs/supabase/functions/push/README.md` |
+| Deployment documentation | `docs/notification-delivery.md`, `docs/web-push-vite-setup.md`, `docs/supabase/README.md`, `public/sw.js` |
 | Migration and delivery tests | `src/lib/notificationBellUtils.test.mjs`, `src/lib/userNotificationDelivery.test.mjs`, `src/lib/staffNotificationWidget.test.mjs`, `src/lib/alerts.test.mjs` |
 
 ## 7. Moderation, reporting, appeals, and safety
@@ -138,9 +138,9 @@ Use it with [README.md](../README.md) and the route-level files for details.
 | Area | Files |
 |---|---|
 | Core migrations | `supabase/migrations/001_complete_database.sql` through `supabase/migrations/146_account_suspension_reviews.sql` |
-| Local Supabase configuration | `supabase/config.toml`, `supabase/README.md`, `supabase/.temp/` |
-| Push function | `supabase/functions/push/index.ts`, `supabase/functions/push/README.md` |
-| Setup and deployment | `SUPABASE_SETUP.md` (canonical), `supabase/README.md`, `docs/rbac.md` |
+| Local Supabase configuration | `supabase/config.toml`, `docs/supabase/README.md`, `supabase/.temp/` |
+| Push function | `supabase/functions/push/index.ts`, `docs/supabase/functions/push/README.md` |
+| Setup and deployment | `docs/SUPABASE_SETUP.md` (canonical), `docs/supabase/README.md`, `docs/rbac.md` |
 | Cron routes | `api/cron/account-deletions/route.js`, `api/cron/admin-messages/route.js`, `api/cron/alerts/route.js`, `api/cron/backups/route.js`, `api/cron/moderation-lifecycle/route.js` |
 
 ## 12. Tests and validation

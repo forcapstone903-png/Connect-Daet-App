@@ -4,7 +4,15 @@ import { useCallback, useEffect, useState } from 'react'
 import { Bell, CheckCheck, ChevronRight, Clock3, RefreshCw } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import { AdminButton, AdminPanel, AdminShell } from '@/app/(subsystems)/info/components/admin'
+import { getStaffNotificationCategory } from '@/lib/staffNotificationCategory.mjs'
 import styles from './page.module.css'
+
+const NOTIFICATION_FILTERS = [
+  { id: 'all', label: 'All' },
+  { id: 'unread', label: 'Unread' },
+  { id: 'moderation', label: 'Moderation' },
+  { id: 'system', label: 'System' },
+]
 
 async function fetchNotifications() {
   const response = await fetch('/info/api/notifications?scope=staff', {
@@ -74,6 +82,7 @@ export default function ModeratorNotificationsPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const [activeFilter, setActiveFilter] = useState('all')
 
   const refresh = useCallback(async () => {
     setLoading(true)
@@ -167,13 +176,20 @@ export default function ModeratorNotificationsPage() {
   }
 
   const unreadCount = notifications.filter((notification) => !notification.is_read).length
+  const visibleNotifications = notifications.filter((notification) => {
+    if (activeFilter === 'unread') return !notification.is_read
+    if (activeFilter === 'moderation' || activeFilter === 'system') {
+      return getStaffNotificationCategory(notification) === activeFilter
+    }
+    return true
+  })
 
   return (
     <AdminShell
       roleLabel="Moderator"
       eyebrow="Community Safety"
-      title="Post notifications"
-      description="New blogs, forum posts, replies, and comments awaiting moderator review."
+      title="Notifications"
+      description="Review moderation updates and system notifications in one staff inbox."
       headerIcon="notifications"
       headerClassName={styles.pageHeader}
       actions={(
@@ -200,6 +216,24 @@ export default function ModeratorNotificationsPage() {
           className={styles.inboxPanel}
           bodyClassName={styles.inboxBody}
         >
+          <div className="flex flex-wrap gap-2 border-b border-slate-100 px-4 py-3" role="tablist" aria-label="Notification views">
+            {NOTIFICATION_FILTERS.map((filter) => (
+              <button
+                key={filter.id}
+                type="button"
+                role="tab"
+                aria-selected={activeFilter === filter.id}
+                onClick={() => setActiveFilter(filter.id)}
+                className={`rounded-full px-3 py-1.5 text-sm font-semibold transition ${
+                  activeFilter === filter.id
+                    ? 'bg-sky-700 text-white'
+                    : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                {filter.label}
+              </button>
+            ))}
+          </div>
           {error ? (
             <div className={styles.errorNotice} role="alert">
               <p>{error}</p>
@@ -220,15 +254,21 @@ export default function ModeratorNotificationsPage() {
                 </li>
               ))}
             </ul>
-          ) : notifications.length === 0 ? (
+          ) : visibleNotifications.length === 0 ? (
             <div className={styles.emptyState}>
               <Bell className={styles.emptyIcon} aria-hidden="true" />
-              <p className={styles.emptyTitle}>No notifications yet</p>
-              <p>New user submissions will appear here for review.</p>
+              <p className={styles.emptyTitle}>
+                {notifications.length ? 'No notifications in this view' : 'No notifications yet'}
+              </p>
+              <p>
+                {notifications.length
+                  ? 'Try another notification view.'
+                  : 'New moderation and system notifications will appear here.'}
+              </p>
             </div>
           ) : (
             <ul className={styles.notificationList}>
-              {notifications.map((notification) => (
+              {visibleNotifications.map((notification) => (
                 <NotificationRow
                   key={notification.id}
                   notification={notification}

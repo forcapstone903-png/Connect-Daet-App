@@ -28,7 +28,7 @@ function getAdminClient() {
 
 function asErrorResponse(error) {
   const message = error?.message || ''
-  if (/only an active system administrator/i.test(message)) {
+  if (/only an active system administrator|moderators can only restore suspended accounts/i.test(message)) {
     return respond({ success: false, message }, 403)
   }
   if (/no longer pending|not pending|no active suspension|no reversible|restriction.*no longer active|already has an active restriction|already permanently banned|already has this status|active account restriction|active suspension must be lifted|permanent ban must be reversed|active permanent ban/i.test(message)) {
@@ -40,7 +40,7 @@ function asErrorResponse(error) {
   return null
 }
 
-function normalizeAccount(row, reportsByUser, decisionsByUser, investigationsByUser, restrictionsByUser) {
+function normalizeAccount(row, reportsByUser, decisionsByUser, investigationsByUser, restrictionsByUser, appealsByUser) {
   const decisions = decisionsByUser.get(row.id) || []
   const reports = reportsByUser.get(row.id) || []
   const restrictions = restrictionsByUser.get(row.id) || []
@@ -59,7 +59,17 @@ function normalizeAccount(row, reportsByUser, decisionsByUser, investigationsByU
     full_name: row.full_name,
     username: row.username,
     email: row.email,
+    user_type: row.user_type,
+    profile_image_url: row.profile_image_url,
+    last_login: row.last_login,
     status: row.status,
+    owner_deactivated: Boolean(row.account_deactivated_at),
+    deletion_requested: Boolean(row.deletion_requested_at),
+    has_active_suspension: restrictions.some((item) => (
+      item.ban_type === 'suspension'
+      && !item.lifted_at
+      && (!item.expires_at || new Date(item.expires_at).getTime() > Date.now())
+    )),
     created_at: row.created_at,
     violation_count: decisions.filter((item) => [
       'WARNING_ISSUED',
@@ -70,6 +80,7 @@ function normalizeAccount(row, reportsByUser, decisionsByUser, investigationsByU
     latest_moderation_action: decisions[0] || null,
     suspension_expires_at: activeRestriction?.expires_at || null,
     active_restriction: activeRestriction || null,
+    restriction_history: restrictions,
     review_status: latestInvestigation?.status || reports[0]?.status || null,
     latest_investigation_id: latestInvestigation?.id || null,
     reversible_investigation_id: reversibleDecision?.investigation_id || null,
@@ -84,6 +95,7 @@ function normalizeAccount(row, reportsByUser, decisionsByUser, investigationsByU
         created_at,
       })),
     moderation_history: decisions.slice(0, 30),
+    appeals: appealsByUser.get(row.id) || [],
   }
 }
 
@@ -127,7 +139,7 @@ async function loadAccountRows(client, params) {
   }
 
   let query = client.from('info_users')
-    .select('id, full_name, username, email, status, created_at', { count: 'exact' })
+    .select('id, full_name, username, email, user_type, profile_image_url, last_login, status, created_at, account_deactivated_at, deletion_requested_at', { count: 'exact' })
     .in('user_type', COMMUNITY_ROLES)
     .order('created_at', { ascending: false })
     .range((page - 1) * pageSize, page * pageSize - 1)
@@ -143,7 +155,7 @@ async function loadAccountRows(client, params) {
     return { accounts: [], pagination: { page, pageSize, total: count || 0, pageCount: Math.max(1, Math.ceil((count || 0) / pageSize)) } }
   }
 
-  const [reportsResult, decisionsResult, investigationsResult, restrictionsResult] = await Promise.all([
+  const [reportsResult, decisionsResult, investigationsResult, restrictionsResult, appealsResult] = await Promise.all([
     client.from('info_moderation').select('id, reported_user_id, report_type, reason, description, status, created_at').in('reported_user_id', accountIds).order('created_at', { ascending: false }),
     client.from('moderation_decisions')
       .select('id, case_id, investigation_id, affected_user_id, reviewer_id, reviewer_role, decision_type, reason, previous_status, new_status, suspension_duration_days, effective_at, expires_at, created_at')
@@ -157,8 +169,12 @@ async function loadAccountRows(client, params) {
       .select('id, user_id, reason, ban_type, banned_at, expires_at, lifted_at')
       .in('user_id', accountIds)
       .order('banned_at', { ascending: false }),
+    client.from('user_moderation_appeals')
+      .select('id, user_id, restriction_id, reason, explanation, appeal_type, status, decision_notes, reviewed_by, reviewed_at, created_at')
+      .in('user_id', accountIds)
+      .order('created_at', { ascending: false }),
   ])
-  const relatedError = [reportsResult, decisionsResult, investigationsResult, restrictionsResult].find((result) => result.error)
+  const relatedError = [reportsResult, decisionsResult, investigationsResult, restrictionsResult, appealsResult].find((result) => result.error)
   if (relatedError) throw relatedError.error
 
   const groupBy = (items, key) => {
@@ -178,6 +194,7 @@ async function loadAccountRows(client, params) {
       groupBy(decisionsResult.data, 'affected_user_id'),
       groupBy(investigationsResult.data, 'affected_user_id'),
       groupBy(restrictionsResult.data, 'user_id'),
+      groupBy(appealsResult.data, 'user_id'),
     )),
     pagination: {
       page,
@@ -347,8 +364,11 @@ export async function PATCH(request) {
   if (action === 'set_status') {
     if (!userId) return respond({ success: false, message: 'A user account is required.' }, 400)
     if (!ACCOUNT_STATUSES.includes(requestedStatus)) return respond({ success: false, message: 'Choose a supported account status.' }, 400)
-    if (role === 'moderator' && !['suspended', 'banned'].includes(requestedStatus)) {
-      return respond({ success: false, message: 'Moderators can only suspend or permanently ban an account.' }, 403)
+    if (role === 'moderator' && requestedStatus !== 'active') {
+      return respond({
+        success: false,
+        message: 'Moderators must submit an account investigation for Tourism Officer review before an account suspension or permanent ban. They may only restore an existing suspension here.',
+      }, 403)
     }
     if (requestedStatus === 'pending' && !reason && !reportId) {
       return respond({ success: false, message: 'Provide a moderation reason or select a related open report.' }, 400)
@@ -383,8 +403,14 @@ export async function PATCH(request) {
   if (!client) return respond({ success: false, message: 'Account Oversight is not configured.' }, 503)
 
   try {
+    const oversightRpc = action === 'approve_permanent_ban'
+      ? 'admin_approve_permanent_ban_with_legacy_cleanup'
+      : 'admin_account_oversight_action'
+    const statusRpc = role === 'moderator' && requestedStatus === 'active'
+      ? 'moderator_restore_suspended_account'
+      : 'admin_set_account_status'
     const { data, error } = action === 'set_status'
-      ? await client.rpc('admin_set_account_status', {
+      ? await client.rpc(statusRpc, {
         p_admin_id: authorization.session.user_id,
         p_user_id: userId,
         p_new_status: requestedStatus,
@@ -392,7 +418,7 @@ export async function PATCH(request) {
         p_duration_days: durationDays,
         p_report_id: reportId,
       })
-      : await client.rpc('admin_account_oversight_action', {
+      : await client.rpc(oversightRpc, {
         p_admin_id: authorization.session.user_id,
         p_action: action,
         p_user_id: userId,
@@ -432,7 +458,10 @@ export async function PATCH(request) {
       sessionRevocationWarning,
     })
   } catch (error) {
-    console.error('Administrator account action failed:', { code: error.code || null })
+    console.error('Administrator account action failed:', {
+      code: error.code || null,
+      message: typeof error.message === 'string' ? error.message.replace(/[\r\n]/g, ' ').slice(0, 500) : null,
+    })
     return respond({ success: false, message: 'Unable to save the administrator account action.' }, 500)
   }
 }

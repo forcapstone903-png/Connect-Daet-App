@@ -23,6 +23,49 @@ export default function ConfirmationModal({ isOpen, title, message, children, on
     }
   }, [hideNavigation, isOpen])
 
+  useEffect(() => {
+    if (!isOpen) return undefined
+
+    const body = document.body
+    const documentElement = document.documentElement
+    const scrollY = window.scrollY
+    const previousBodyStyles = {
+      overflow: body.style.overflow,
+      position: body.style.position,
+      top: body.style.top,
+      left: body.style.left,
+      right: body.style.right,
+      width: body.style.width,
+      paddingRight: body.style.paddingRight,
+    }
+    const previousDocumentOverflow = documentElement.style.overflow
+    const scrollbarWidth = window.innerWidth - documentElement.clientWidth
+    const bodyPaddingRight = window.getComputedStyle(body).paddingRight
+
+    documentElement.style.overflow = 'hidden'
+    body.style.overflow = 'hidden'
+    body.style.position = 'fixed'
+    body.style.top = `-${scrollY}px`
+    body.style.left = '0'
+    body.style.right = '0'
+    body.style.width = '100%'
+    if (scrollbarWidth > 0) {
+      body.style.paddingRight = `calc(${bodyPaddingRight} + ${scrollbarWidth}px)`
+    }
+
+    return () => {
+      body.style.overflow = previousBodyStyles.overflow
+      body.style.position = previousBodyStyles.position
+      body.style.top = previousBodyStyles.top
+      body.style.left = previousBodyStyles.left
+      body.style.right = previousBodyStyles.right
+      body.style.width = previousBodyStyles.width
+      body.style.paddingRight = previousBodyStyles.paddingRight
+      documentElement.style.overflow = previousDocumentOverflow
+      window.scrollTo(0, scrollY)
+    }
+  }, [isOpen])
+
   // Focus management: move focus into the dialog when it opens, restore it on close,
   // trap Tab navigation inside, and close on Escape.
   useEffect(() => {

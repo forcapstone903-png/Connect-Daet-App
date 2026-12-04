@@ -7,7 +7,7 @@ import { Flag, Pencil, Star as StarIcon, ThumbsUp, Trash2, X } from 'lucide-reac
 import { supabase } from '@/lib/supabase'
 import { getCacheKey, invalidateCache } from '@/lib/cache'
 import { decodeReviewText, encodeReviewText } from '@/lib/reviewText'
-import { isOptionalRating, isValidRating } from '@/lib/ratings.mjs'
+import { isOptionalRating, isValidRating, isValidRatingSubmission } from '@/lib/ratings.mjs'
 import { usePublicSettings } from '@/lib/usePublicSettings'
 import MediaUpload from '@/app/(subsystems)/info/components/MediaUpload'
 import StarRating from '@/app/(subsystems)/info/components/user/StarRating'
@@ -257,12 +257,10 @@ export default function RatingsReviews({ attractionId, userId, onRatingSummaryCh
       setActionError('Please sign in to submit a review.')
       return
     }
-    if (!isOptionalRating(userRating)) {
-      setActionError('Choose a rating from 1 to 5 stars.')
-      return
-    }
-    if (!reviewText.trim()) {
-      setActionError('Write a review before submitting.')
+    if (!isValidRatingSubmission(userRating, reviewText)) {
+      setActionError(isOptionalRating(userRating)
+        ? 'Choose a star rating or write a review before submitting.'
+        : 'Choose a rating from 1 to 5 stars.')
       return
     }
 
@@ -533,17 +531,17 @@ export default function RatingsReviews({ attractionId, userId, onRatingSummaryCh
             </div>
 
             <label className="mb-3 block text-sm font-medium text-slate-700">
-              Share your experience
+              Share your experience <span className="font-normal text-slate-400">(optional)</span>
               <textarea
                 value={reviewText}
                 onChange={(event) => setReviewText(event.target.value)}
                 placeholder="Write your review here... What did you like or dislike? How was your visit?"
                 rows={4}
                 maxLength={2000}
-                required
                 className="mt-2 w-full resize-y rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm leading-6 text-slate-900 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
               />
             </label>
+            <p className="mb-3 text-xs text-slate-500">Submit a star rating, a written review, or both.</p>
 
             <div className="mb-3">
               <p className="mb-2 text-sm font-medium text-slate-700">Add photos <span className="font-normal text-slate-400">(optional)</span></p>

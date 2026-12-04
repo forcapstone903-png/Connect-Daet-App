@@ -1,8 +1,8 @@
 // app/(subsystems)/info/admin/moderation/page.js
 'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
-import { usePathname, useRouter } from 'next/navigation';
+import { Suspense, useState, useEffect, useCallback, useRef } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import sanitizeHtml from 'sanitize-html'
 import { supabase } from '@/lib/supabase';
@@ -11,9 +11,11 @@ import { AdminBadge, AdminPageHeader, AdminPageSkeleton, AdminPanelSkeleton } fr
 import { Icon } from '@/app/(subsystems)/info/components/Icon';
 import { hasAdminAccess } from '@/lib/adminRoles'
 import { getStoredSession } from '@/lib/authCookies';
+import { normalizeStaffRole } from '@/lib/staffRoles.mjs'
 import { notifyToast } from '@/lib/toast.mjs';
 import { getTotalSuspensionDays } from '@/lib/suspensionDuration.mjs'
 import { sanitizeRichText } from '@/lib/sanitizeRichText'
+import SuspensionAppealsQueue from './SuspensionAppealsQueue'
 
 function sanitizeReportedContentPreview(value) {
   return sanitizeHtml(sanitizeRichText(value), {
@@ -31,9 +33,21 @@ const isUrgentInquiry = (inquiry) => {
   return new Date(inquiry.created_at) < cutoff;
 };
 
+const TRUST_ACCOUNT_PAGE_SIZE = 10;
+const REPORTS_SUBTABS = ['reports', 'accounts', 'verification', 'appeals', 'policies', 'history']
+
 export default function AdminModerationPage() {
+  return (
+    <Suspense fallback={<div className="p-6 text-sm text-gray-500" role="status">Loading moderation tools...</div>}>
+      <AdminModerationPageContent />
+    </Suspense>
+  )
+}
+
+function AdminModerationPageContent() {
   const router = useRouter();
   const pathname = usePathname();
+  const searchParams = useSearchParams()
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
   
@@ -51,7 +65,8 @@ export default function AdminModerationPage() {
     : pathname === '/info/admin/inquiry-forum'
       ? 'inquiries'
       : 'reports';
-  const [reportsSubtab, setReportsSubtab] = useState('reports');
+  const requestedReportsSubtab = searchParams.get('tab')
+  const reportsSubtab = REPORTS_SUBTABS.includes(requestedReportsSubtab) ? requestedReportsSubtab : 'reports'
   const [selectedPost, setSelectedPost] = useState(null);
   const [selectedInquiry, setSelectedInquiry] = useState(null);
   const [showPostModal, setShowPostModal] = useState(false);
@@ -97,6 +112,17 @@ export default function AdminModerationPage() {
     maxRecentSubmissions: 2,
   });
   const [savingAutoPublishPolicy, setSavingAutoPublishPolicy] = useState(false);
+  const [verificationApplications, setVerificationApplications] = useState([]);
+  const [trustSearch, setTrustSearch] = useState('');
+  const [trustAccounts, setTrustAccounts] = useState([]);
+  const [trustAccountsLoaded, setTrustAccountsLoaded] = useState(false);
+  const [trustPage, setTrustPage] = useState(1);
+  const [trustPagination, setTrustPagination] = useState({ page: 1, pageSize: TRUST_ACCOUNT_PAGE_SIZE, total: 0, pageCount: 0 });
+  const [trustEdits, setTrustEdits] = useState({});
+  const [verificationOverrides, setVerificationOverrides] = useState({});
+  const [loadingVerificationApplications, setLoadingVerificationApplications] = useState(false);
+  const [loadingTrust, setLoadingTrust] = useState(false);
+  const [trustActionId, setTrustActionId] = useState('');
   const [historyUser, setHistoryUser] = useState(null);
   const [postingHistory, setPostingHistory] = useState([]);
   const [loadingPostingHistory, setLoadingPostingHistory] = useState(false);
@@ -114,20 +140,21 @@ export default function AdminModerationPage() {
   const [suspensionDurationMonths, setSuspensionDurationMonths] = useState('0');
   const [suspensionDurationDays, setSuspensionDurationDays] = useState('7');
   const openedDeepLinkedReview = useRef(false);
+  const isModerator = normalizeStaffRole(user?.role || user?.user_type) === 'moderator';
 
   useEffect(() => {
-    const tab = new URLSearchParams(window.location.search).get('tab')
+    const tab = searchParams.get('tab')
     const destinations = {
-      posts: '/info/admin/post-moderation',
+      posts: '/info/admin/moderation',
       inquiries: '/info/admin/inquiry-forum',
     }
-    if (!destinations[tab]) return
-
-    const searchParams = new URLSearchParams(window.location.search)
-    searchParams.delete('tab')
-    const query = searchParams.toString()
-    router.replace(`${destinations[tab]}${query ? `?${query}` : ''}`)
-  }, [router])
+    if (destinations[tab]) {
+      const remainingParams = new URLSearchParams(searchParams.toString())
+      remainingParams.delete('tab')
+      const query = remainingParams.toString()
+      router.replace(`${destinations[tab]}${query ? `?${query}` : ''}`)
+    }
+  }, [router, searchParams])
 
   const showToast = useCallback((message, isError = false) => {
     setToastMessage(null);
@@ -156,6 +183,129 @@ export default function AdminModerationPage() {
       maxRecentSubmissions: 2,
     });
   }, []);
+
+  const loadVerificationApplications = useCallback(async () => {
+    setLoadingVerificationApplications(true);
+    try {
+      const response = await fetch('/info/api/admin/verification?view=applications', {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.message || 'Unable to load verification applications.');
+      setVerificationApplications(result.applications || []);
+    } catch (error) {
+      showToast(error.message || 'Unable to load verification applications.', true);
+    } finally {
+      setLoadingVerificationApplications(false);
+    }
+  }, [showToast]);
+
+  const searchTrustAccounts = useCallback(async (search = trustSearch, requestedPage = trustPage) => {
+    const normalizedSearch = search.trim();
+    const page = Math.max(1, Number(requestedPage) || 1);
+    setLoadingTrust(true);
+    try {
+      const params = new URLSearchParams({
+        view: 'accounts',
+        search: normalizedSearch,
+        page: String(page),
+        pageSize: String(TRUST_ACCOUNT_PAGE_SIZE),
+      });
+      const response = await fetch(`/info/api/admin/verification?${params.toString()}`, {
+        credentials: 'same-origin',
+        cache: 'no-store',
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.message || 'Unable to search accounts.');
+      setTrustAccounts(result.accounts || []);
+      setTrustAccountsLoaded(true);
+      setTrustPage(result.pagination?.page || page);
+      setTrustPagination(result.pagination || {
+        page,
+        pageSize: TRUST_ACCOUNT_PAGE_SIZE,
+        total: (result.accounts || []).length,
+        pageCount: 1,
+      });
+      setTrustEdits(Object.fromEntries((result.accounts || []).map((account) => [
+        account.id,
+        {
+          isVerified: account.trust?.is_verified === true,
+          autoPublishOverride: account.trust?.auto_publish_override === true,
+        },
+      ])));
+    } catch (error) {
+      showToast(error.message || 'Unable to search accounts.', true);
+    } finally {
+      setLoadingTrust(false);
+    }
+  }, [showToast, trustPage, trustSearch]);
+
+  const reviewVerificationApplication = async (application, decision) => {
+    const reviewNotes = window.prompt(
+      decision === 'approved' ? 'Optional note for this verification decision:' : 'Reason for declining this application:',
+      ''
+    );
+    if (reviewNotes === null) return;
+    if (decision === 'rejected' && !reviewNotes.trim()) {
+      showToast('Add a reason before declining an application.', true);
+      return;
+    }
+    const autoPublishOverride = verificationOverrides[application.id] ?? true;
+    setTrustActionId(application.id);
+    try {
+      const response = await fetch('/info/api/admin/verification', {
+        method: 'PATCH',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'review-application',
+          applicationId: application.id,
+          decision,
+          reviewNotes,
+          autoPublishOverride,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.message || 'Unable to review this application.');
+      showToast(decision === 'approved' ? 'Account verification approved.' : 'Verification application declined.');
+      await Promise.all([loadVerificationApplications(), searchTrustAccounts()]);
+    } catch (error) {
+      showToast(error.message || 'Unable to review this application.', true);
+    } finally {
+      setTrustActionId('');
+    }
+  };
+
+  const saveTrustAccount = async (userId) => {
+    const trust = trustEdits[userId] || {};
+    if (trust.autoPublishOverride && !trust.isVerified) {
+      showToast('Trusted auto-publishing requires a verified account.', true);
+      return;
+    }
+    setTrustActionId(userId);
+    try {
+      const response = await fetch('/info/api/admin/verification', {
+        method: 'PATCH',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'update-trust',
+          userId,
+          isVerified: trust.isVerified === true,
+          autoPublishOverride: trust.autoPublishOverride === true,
+        }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.message || 'Unable to save account trust settings.');
+      showToast('Account trust settings saved.');
+      await searchTrustAccounts();
+    } catch (error) {
+      showToast(error.message || 'Unable to save account trust settings.', true);
+    } finally {
+      setTrustActionId('');
+    }
+  };
 
   const appendModerationLog = async (_actor, action, details, targetType = 'content') => {
     try {
@@ -323,8 +473,8 @@ export default function AdminModerationPage() {
     setInvestigationAssessment('');
     setRecommendation('');
     setSupportingExplanation('');
+    setSuspensionDurationMonths('0');
     setSuspensionDurationDays('');
-    setCustomSuspensionDays('');
     setLoadingAccountReview(true);
     try {
       const response = await fetch(`/info/api/admin/moderation?reviewReportId=${encodeURIComponent(report.id)}`, {
@@ -1090,10 +1240,14 @@ export default function AdminModerationPage() {
   const reportsSections = [
     { id: 'reports', label: 'Open reports', count: reportQueue.length },
     { id: 'accounts', label: 'Restricted accounts', count: blockedUsers.length },
+    { id: 'verification', label: 'Trust & verification', count: verificationApplications.length },
     { id: 'appeals', label: 'Appeals', count: openAppealsCount },
     { id: 'policies', label: 'Safety policies' },
     { id: 'history', label: 'History', count: moderationLog.length },
   ];
+  const activeReviewReport = accountReview?.report || reviewDialog;
+  const isAccountInvestigationReview = activeReviewReport?.reported_item_table === 'info_users'
+    && activeReviewReport?.reported_item_id === activeReviewReport?.reported_user_id;
 
   if (loading) {
     return <AdminPageSkeleton variant="dashboard" />;
@@ -1311,7 +1465,7 @@ export default function AdminModerationPage() {
 
             {/* Flagged Posts Section */}
             {flaggedPosts.length > 0 && (
-              <div className="bg-white rounded-2xl shadow-sm border border-red-200 overflow-hidden">
+              <div id="flagged-posts" className="bg-white rounded-2xl shadow-sm border border-red-200 overflow-hidden">
                 <div className="px-5 py-4 border-b border-red-200 bg-red-50">
                     <h2 className="text-lg font-semibold text-red-800 flex items-center gap-2">
                     Flagged for Review
@@ -1422,7 +1576,17 @@ export default function AdminModerationPage() {
                       role="tab"
                       aria-selected={selected}
                       aria-controls="reports-section-panel"
-                      onClick={() => setReportsSubtab(section.id)}
+                      onClick={() => {
+                        const nextParams = new URLSearchParams(searchParams.toString())
+                        if (section.id === 'reports') nextParams.delete('tab')
+                        else nextParams.set('tab', section.id)
+                        const query = nextParams.toString()
+                        router.replace(`${pathname}${query ? `?${query}` : ''}`, { scroll: false })
+                        if (section.id === 'verification') {
+                          loadVerificationApplications();
+                          searchTrustAccounts('', 1);
+                        }
+                      }}
                       className={`inline-flex items-center gap-2 whitespace-nowrap border-b-2 px-4 py-3 text-sm font-medium transition-colors ${
                         selected
                           ? 'border-blue-600 text-blue-700'
@@ -1454,7 +1618,7 @@ export default function AdminModerationPage() {
             <section className="rounded-2xl border border-sky-200 bg-white p-5 shadow-sm">
               <h2 className="text-lg font-semibold text-gray-800">Low-risk auto-publishing</h2>
               <p className="mt-1 text-sm text-gray-500">
-                Only posts that pass every configured content and media check can publish automatically. Missing checks, flags, reports, or unmet trust requirements always keep posts unpublished for review.
+                This policy covers Stories, Community posts, and Forum topics. Only submissions that pass every configured content and media check can publish automatically. Missing checks, flags, reports, or unmet trust requirements always keep submissions unpublished for review.
               </p>
               <label className="mt-4 flex items-start gap-3 text-sm font-medium text-gray-700">
                 <input
@@ -1504,7 +1668,7 @@ export default function AdminModerationPage() {
             <section className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
               <h2 className="text-lg font-semibold text-gray-800">Profanity filter</h2>
               <p className="mt-1 text-sm text-gray-500">
-                Enter a word or phrase per line. Unicode letters are accepted; spaces separate phrase words and punctuation is normalized away. Matching content stays published under post-moderation and is added to the review queue.
+                Enter a word or phrase per line. Unicode letters are accepted; spaces separate phrase words and punctuation is normalized away. Matching comments and posts are hidden from public view, added to the review queue, and their authors and moderators are notified.
               </p>
               <textarea
                 value={profanityTermsText}
@@ -1538,132 +1702,213 @@ export default function AdminModerationPage() {
               {reportQueue.length ? (
                 <div className="space-y-3">
                   {reportQueue.map((report) => (
-                    <article key={report.id} className="rounded-xl border border-gray-200 p-4">
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div>
-                          <p className="font-semibold text-gray-800">{report.reason}</p>
-                          <p className="mt-1 text-xs text-gray-500">
-                            {report.report_type === 'profanity'
-                              ? 'Automatic profanity filter'
-                              : report.reporter?.full_name || report.reporter?.email || 'Unknown reporter'} · {report.report_type} · {new Date(report.created_at).toLocaleString()}
-                          </p>
-                          <p className="mt-2 text-sm text-gray-600">{report.description || 'No additional details provided.'}</p>
-                          <p className="mt-2 text-xs text-gray-500">
-                            {report.reportedContent?.label || report.reported_item_table || 'Unknown content'} · {report.reported_item_id || 'Unavailable'}
-                          </p>
-                          {report.reportedUser && (
-                            <p className="mt-1 text-xs text-gray-500">
-                              Reported account: {report.reportedUser.full_name || report.reportedUser.email || 'Community member'}
+                    <article key={report.id} className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+                      <details className="group">
+                        <summary className="flex cursor-pointer list-none items-center justify-between gap-4 p-4 text-left marker:hidden hover:bg-slate-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-500">
+                          <span className="min-w-0 flex-1">
+                            <span className="block break-words font-semibold text-gray-800">{report.reason}</span>
+                            <span className="mt-1 block text-xs text-gray-500">
+                              {report.report_type === 'profanity'
+                                ? 'Automatic profanity filter'
+                                : report.reporter?.full_name || report.reporter?.email || 'Unknown reporter'} · {report.report_type} · {new Date(report.created_at).toLocaleString()}
+                            </span>
+                            <span className="mt-1 block truncate text-xs text-gray-500">
+                              {report.reportedContent?.label || report.reported_item_table || 'Unknown content'}
+                              {report.reportedUser
+                                ? ` · ${report.reportedUser.full_name || report.reportedUser.email || 'Community member'}`
+                                : ''}
+                            </span>
+                          </span>
+                          <span className="inline-flex shrink-0 items-center gap-2 rounded-full border border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-600">
+                            Review
+                            <svg className="h-4 w-4 transition-transform group-open:rotate-180" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                              <path d="m5 7.5 5 5 5-5" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+                            </svg>
+                          </span>
+                        </summary>
+
+                        <div className="space-y-4 border-t border-gray-200 p-4">
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <div className="rounded-lg bg-gray-50 p-3">
+                            <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Reported content</p>
+                            <p className="mt-1 text-sm font-medium text-gray-800">
+                              {report.reportedContent?.label || report.reported_item_table || 'Unknown content'}
                             </p>
-                          )}
-                          {report.reportedContent && (
-                            <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
-                              <p className="text-sm font-semibold text-slate-800">{report.reportedContent.title}</p>
-                              {report.reportedContent.excerpt && (
-                                <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-600">{report.reportedContent.excerpt}</p>
-                              )}
-                              {report.reportedContent.photoUrl && (
-                                <img src={report.reportedContent.photoUrl} alt="Reported review photo" loading="lazy" className="mt-2 max-h-48 w-full rounded-lg object-cover sm:max-w-sm" />
-                              )}
-                              {report.reportedContent.href && (
-                                <button
-                                  type="button"
-                                  onClick={() => setPreviewedReport(report)}
-                                  className="mt-2 inline-flex text-xs font-semibold text-blue-700 hover:underline"
-                                >
-                                  Open reported content
-                                </button>
-                              )}
+                            <p className="mt-1 break-all font-mono text-[11px] text-gray-500">
+                              ID: {report.reported_item_id || 'Unavailable'}
+                            </p>
+                          </div>
+                          {report.reportedUser && (
+                            <div className="rounded-lg bg-gray-50 p-3">
+                              <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Reported account</p>
+                              <p className="mt-1 break-words text-sm font-medium text-gray-800">
+                                {report.reportedUser.full_name || report.reportedUser.email || 'Community member'}
+                              </p>
                             </div>
                           )}
                         </div>
-                        <div className="flex flex-wrap gap-2">
+
+                        <div className="rounded-lg border border-gray-200 px-3 py-2.5">
+                          <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-500">Report details</p>
+                          <p className="mt-1 whitespace-pre-wrap break-words text-sm text-gray-700">
+                            {report.description || 'No additional details provided.'}
+                          </p>
+                        </div>
+
+                        {report.reportedContent && (
+                          <div className="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                            <div className="flex flex-wrap items-start justify-between gap-2">
+                              <p className="text-sm font-semibold text-slate-800">{report.reportedContent.title}</p>
+                              {report.reportedContent.isPreservedSnapshot ? (
+                                <span className="rounded-full bg-emerald-50 px-2 py-1 text-[11px] font-medium text-emerald-700">
+                                  Preserved evidence
+                                </span>
+                              ) : (
+                                <span className="rounded-full bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800">
+                                  Current content only · no report-time snapshot
+                                </span>
+                              )}
+                            </div>
+                            {report.reportedContent.snapshotCapturedAt && report.reportedContent.isPreservedSnapshot && (
+                              <p className="mt-1 text-xs text-slate-500">
+                                Captured {new Date(report.reportedContent.snapshotCapturedAt).toLocaleString()}
+                              </p>
+                            )}
+                            {report.reportedContent.sourceCreatedAt && (
+                              <p className="mt-1 text-xs text-slate-500">
+                                Originally published {new Date(report.reportedContent.sourceCreatedAt).toLocaleString()}
+                              </p>
+                            )}
+                            {report.reportedContent.excerpt && (
+                              <p className="mt-2 whitespace-pre-wrap break-words text-sm text-slate-600">{report.reportedContent.excerpt}</p>
+                            )}
+                            {report.reportedContent.photoUrl && (
+                              <img src={report.reportedContent.photoUrl} alt="Reported review photo" loading="lazy" className="mt-3 max-h-48 w-full rounded-lg object-cover sm:max-w-sm" />
+                            )}
+                            {(report.reportedContent.href || report.reportedContent.isPreservedSnapshot) && (
+                              <button
+                                type="button"
+                                onClick={() => setPreviewedReport(report)}
+                                className="mt-3 inline-flex text-xs font-semibold text-blue-700 hover:underline"
+                              >
+                                Review case evidence
+                              </button>
+                            )}
+                          </div>
+                        )}
+
+                        <div className="grid gap-4 border-t border-gray-200 pt-4 md:grid-cols-2 xl:grid-cols-3">
                           {report.reported_user_id && (
-                            <>
+                            <section aria-label="Account actions">
+                              <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">Account</h4>
+                              <div className="grid gap-2 sm:grid-cols-2">
+                                <button
+                                  type="button"
+                                  onClick={() => void openAccountReview(report)}
+                                  className="inline-flex min-h-9 items-center justify-center rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-center text-xs font-semibold text-emerald-800"
+                                >
+                                  View Account
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void showPostingHistory(report.reportedUser)}
+                                  className="inline-flex min-h-9 items-center justify-center rounded-lg border border-gray-200 bg-white px-3 py-2 text-center text-xs font-semibold text-gray-700"
+                                >
+                                  Posting history
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void warnUser(report.reported_user_id, report.id)}
+                                  className="inline-flex min-h-9 items-center justify-center rounded-lg bg-yellow-50 px-3 py-2 text-center text-xs font-semibold text-yellow-800"
+                                >
+                                  {report.reported_item_table === 'info_users' ? 'Warn user' : 'Warn author'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setRestrictDialog({
+                                    userId: report.reported_user_id,
+                                    reportId: report.id,
+                                    reason: '',
+                                    durationMonths: '0',
+                                    durationDays: '7',
+                                    banType: 'posting',
+                                    confirmPermanentBan: false,
+                                  })}
+                                  className="inline-flex min-h-9 items-center justify-center rounded-lg bg-amber-50 px-3 py-2 text-center text-xs font-semibold text-amber-700"
+                                >
+                                  {report.reported_item_table === 'info_users' ? 'Restrict user' : 'Restrict author'}
+                                </button>
+                              </div>
+                            </section>
+                          )}
+
+                          {(report.reportedContent?.editable || report.reportedContent?.canHide || report.reportedContent?.canDelete) && (
+                            <section aria-label="Content actions">
+                              <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">Content</h4>
+                              <div className="grid gap-2 sm:grid-cols-2">
+                                {report.reportedContent?.editable && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openReportedContentEditor(report)}
+                                    className="inline-flex min-h-9 items-center justify-center rounded-lg bg-blue-50 px-3 py-2 text-center text-xs font-semibold text-blue-700"
+                                  >
+                                    Edit content
+                                  </button>
+                                )}
+                                {report.reportedContent?.canHide && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void moderateReportedContent(report, 'hide')}
+                                    className="inline-flex min-h-9 items-center justify-center rounded-lg bg-orange-50 px-3 py-2 text-center text-xs font-semibold text-orange-800"
+                                  >
+                                    {report.reported_item_table === 'info_blogs' ? 'Unpublish blog' : 'Hide content'}
+                                  </button>
+                                )}
+                                {report.reportedContent?.canDelete && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void moderateReportedContent(report, 'delete')}
+                                    className="inline-flex min-h-9 items-center justify-center rounded-lg bg-red-50 px-3 py-2 text-center text-xs font-semibold text-red-700"
+                                  >
+                                    Delete content
+                                  </button>
+                                )}
+                              </div>
+                            </section>
+                          )}
+
+                          <section aria-label="Report actions">
+                            <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">Report</h4>
+                            <div className="grid gap-2 sm:grid-cols-2">
+                              {report.reported_item_table === 'info_users' ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void openAccountReview(report)}
+                                  className="inline-flex min-h-9 items-center justify-center rounded-lg bg-emerald-600 px-3 py-2 text-center text-xs font-semibold text-white"
+                                >
+                                  Investigate Report
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => void resolveReport(report.id)}
+                                  className="inline-flex min-h-9 items-center justify-center rounded-lg bg-emerald-600 px-3 py-2 text-center text-xs font-semibold text-white"
+                                >
+                                  Resolve
+                                </button>
+                              )}
                               <button
                                 type="button"
-                                onClick={() => void showPostingHistory(report.reportedUser)}
-                                className="rounded-full border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700"
+                                onClick={() => void resolveReport(report.id, 'reject-report')}
+                                className="inline-flex min-h-9 items-center justify-center rounded-lg border border-gray-200 bg-white px-3 py-2 text-center text-xs font-semibold text-gray-700"
                               >
-                                Posting history
+                                Dismiss
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => void warnUser(report.reported_user_id, report.id)}
-                                className="rounded-full bg-yellow-50 px-3 py-1.5 text-xs font-medium text-yellow-800"
-                              >
-                                {report.reported_item_table === 'info_users' ? 'Warn user' : 'Warn author'}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => setRestrictDialog({
-                                  userId: report.reported_user_id,
-                                  reportId: report.id,
-                                  reason: '',
-                                  durationMonths: '0',
-                                  durationDays: '7',
-                                  banType: 'posting',
-                                  confirmPermanentBan: false,
-                                })}
-                                className="rounded-full bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-700"
-                              >
-                                {report.reported_item_table === 'info_users' ? 'Restrict user' : 'Restrict author'}
-                              </button>
-                            </>
-                          )}
-                          {report.reportedContent?.editable && (
-                            <button
-                              type="button"
-                              onClick={() => openReportedContentEditor(report)}
-                              className="rounded-full bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700"
-                            >
-                              Edit content
-                            </button>
-                          )}
-                          {report.reportedContent?.canHide && (
-                            <button
-                              type="button"
-                              onClick={() => void moderateReportedContent(report, 'hide')}
-                              className="rounded-full bg-orange-50 px-3 py-1.5 text-xs font-medium text-orange-800"
-                            >
-                              {report.reported_item_table === 'info_blogs' ? 'Unpublish blog' : 'Hide content'}
-                            </button>
-                          )}
-                          {report.reportedContent?.canDelete && (
-                            <button
-                              type="button"
-                              onClick={() => void moderateReportedContent(report, 'delete')}
-                              className="rounded-full bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700"
-                            >
-                              Delete content
-                            </button>
-                          )}
-                          {report.reported_item_table === 'info_users' ? (
-                            <button
-                              type="button"
-                              onClick={() => void openAccountReview(report)}
-                              className="rounded-full bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white"
-                            >
-                              Review Account
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => void resolveReport(report.id)}
-                              className="rounded-full bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white"
-                            >
-                              Resolve
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => void resolveReport(report.id, 'reject-report')}
-                            className="rounded-full border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700"
-                          >
-                            Dismiss
-                          </button>
+                            </div>
+                          </section>
                         </div>
                       </div>
+                      </details>
                     </article>
                   ))}
                 </div>
@@ -1688,15 +1933,24 @@ export default function AdminModerationPage() {
                         <p className="text-xs text-gray-500">
                           {entry.reason} · Restricted {new Date(entry.banned_at).toLocaleDateString()} ·
                           {' '}{entry.expires_at ? `until ${new Date(entry.expires_at).toLocaleDateString()}` : 'permanent'}
+                          {entry.moderator?.full_name ? ` · by ${entry.moderator.full_name}` : ''}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setLiftDialog({ userId: entry.user_id, banType: entry.ban_type || 'posting', reason: '' })}
-                        className="rounded-full border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700"
-                      >
-                        {entry.ban_type === 'suspension' ? 'Lift Suspension' : 'Lift Ban'}
-                      </button>
+                      <div className="flex flex-wrap gap-2">
+                        <Link
+                          href={`/info/admin/account-oversight?userId=${encodeURIComponent(entry.user_id)}&review=1`}
+                          className="rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-800"
+                        >
+                          View Account
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => setLiftDialog({ userId: entry.user_id, banType: entry.ban_type || 'posting', reason: '' })}
+                          className="rounded-full border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700"
+                        >
+                          {entry.ban_type === 'suspension' ? 'Lift Suspension' : 'Lift Ban'}
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1704,7 +1958,216 @@ export default function AdminModerationPage() {
             </section>
             )}
 
+            {reportsSubtab === 'verification' && (
+              <div className="space-y-5">
+                <section className="rounded-2xl border border-sky-200 bg-white p-5 shadow-sm">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h2 className="text-lg font-semibold text-gray-800">Verification applications</h2>
+                      <p className="mt-1 max-w-3xl text-sm text-gray-600">
+                        Approving an application adds the public verified badge. Trusted auto-publishing is a separate moderator-controlled setting and bypasses only account-age and approved-post thresholds; every content, media, report, rate, violation, and restriction check still applies.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        loadVerificationApplications();
+                        searchTrustAccounts(trustSearch, 1);
+                      }}
+                      disabled={loadingVerificationApplications}
+                      className="rounded-full border border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-700 disabled:opacity-50"
+                    >
+                      Refresh
+                    </button>
+                  </div>
+
+                  {loadingVerificationApplications && !verificationApplications.length ? (
+                    <p className="mt-4 text-sm text-gray-500">Loading applications...</p>
+                  ) : verificationApplications.length ? (
+                    <div className="mt-4 space-y-3">
+                      {verificationApplications.map((application) => {
+                        const applicant = application.user || {};
+                        const grantAutoPublish = verificationOverrides[application.id] ?? true;
+                        return (
+                          <article key={application.id} className="rounded-xl border border-gray-200 p-4">
+                            <div className="flex flex-wrap items-start justify-between gap-3">
+                              <div>
+                                <p className="font-semibold text-gray-900">{applicant.full_name || applicant.email || 'Community member'}</p>
+                                <p className="mt-1 text-xs text-gray-500">
+                                  {applicant.email || 'Email unavailable'} · Account {applicant.status || 'unknown'} ·
+                                  {' '}Joined {applicant.created_at ? new Date(applicant.created_at).toLocaleDateString() : 'unknown'}
+                                </p>
+                              </div>
+                              <p className="text-xs text-gray-500">Applied {new Date(application.submitted_at).toLocaleString()}</p>
+                            </div>
+                            <p className="mt-3 whitespace-pre-wrap text-sm leading-6 text-gray-700">{application.reason}</p>
+                            <label className="mt-4 flex items-start gap-2 text-sm text-gray-700">
+                              <input
+                                type="checkbox"
+                                checked={grantAutoPublish}
+                                onChange={(event) => setVerificationOverrides((current) => ({
+                                  ...current,
+                                  [application.id]: event.target.checked,
+                                }))}
+                                className="mt-0.5 h-4 w-4 rounded border-gray-300 text-blue-600"
+                              />
+                              Grant trusted auto-publishing after approval (still safety-gated)
+                            </label>
+                            <div className="mt-4 flex flex-wrap justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => reviewVerificationApplication(application, 'rejected')}
+                                disabled={trustActionId === application.id}
+                                className="rounded-full border border-red-200 px-4 py-2 text-xs font-semibold text-red-700 disabled:opacity-50"
+                              >
+                                Decline
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => reviewVerificationApplication(application, 'approved')}
+                                disabled={trustActionId === application.id}
+                                className="rounded-full bg-emerald-600 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                              >
+                                {trustActionId === application.id ? 'Saving...' : 'Approve'}
+                              </button>
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="mt-4 text-sm text-gray-500">No pending verification applications.</p>
+                  )}
+                </section>
+
+                <section className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
+                  <h2 className="text-lg font-semibold text-gray-800">Individual account trust</h2>
+                  <p className="mt-1 text-sm text-gray-600">
+                    Browse accounts or search by name or email to adjust badges and low-risk auto-publishing eligibility.
+                  </p>
+                  <form
+                    className="mt-4 flex flex-wrap gap-2"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      searchTrustAccounts();
+                    }}
+                  >
+                    <input
+                      type="search"
+                      value={trustSearch}
+                      onChange={(event) => {
+                        setTrustSearch(event.target.value);
+                        setTrustAccountsLoaded(false);
+                        setTrustPage(1);
+                        setTrustAccounts([]);
+                        setTrustPagination({ page: 1, pageSize: TRUST_ACCOUNT_PAGE_SIZE, total: 0, pageCount: 0 });
+                      }}
+                      placeholder="Search name or email (optional)"
+                      aria-label="Search accounts by name or email"
+                      className="min-w-[220px] flex-1 rounded-xl border border-gray-200 px-3 py-2 text-sm outline-none focus:border-blue-400"
+                    />
+                    <button
+                      type="submit"
+                      disabled={loadingTrust}
+                      className="rounded-full bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                    >
+                      Search
+                    </button>
+                  </form>
+
+                  {trustAccounts.length ? (
+                    <>
+                      <div className="mt-4 space-y-3">
+                        {trustAccounts.map((account) => {
+                          const trust = trustEdits[account.id] || { isVerified: false, autoPublishOverride: false };
+                          return (
+                            <article key={account.id} className="rounded-xl border border-gray-200 p-4">
+                              <div className="flex flex-wrap items-start justify-between gap-3">
+                                <div>
+                                  <p className="font-semibold text-gray-900">{account.full_name || account.email || 'Community member'}</p>
+                                  <p className="text-xs text-gray-500">{account.email || 'Email unavailable'} · {account.status}</p>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => saveTrustAccount(account.id)}
+                                  disabled={trustActionId === account.id}
+                                  className="rounded-full bg-blue-600 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                                >
+                                  {trustActionId === account.id ? 'Saving...' : 'Save trust settings'}
+                                </button>
+                              </div>
+                              <div className="mt-3 flex flex-wrap gap-x-6 gap-y-2">
+                                <label className="flex items-center gap-2 text-sm text-gray-700">
+                                  <input
+                                    type="checkbox"
+                                    checked={trust.isVerified}
+                                    onChange={(event) => setTrustEdits((current) => ({
+                                      ...current,
+                                      [account.id]: {
+                                        ...trust,
+                                        isVerified: event.target.checked,
+                                        autoPublishOverride: event.target.checked ? trust.autoPublishOverride : false,
+                                      },
+                                    }))}
+                                    className="h-4 w-4 rounded border-gray-300 text-blue-600"
+                                  />
+                                  Verified badge
+                                </label>
+                                <label className="flex items-center gap-2 text-sm text-gray-700">
+                                  <input
+                                    type="checkbox"
+                                    checked={trust.autoPublishOverride}
+                                    disabled={!trust.isVerified}
+                                    onChange={(event) => setTrustEdits((current) => ({
+                                      ...current,
+                                      [account.id]: { ...trust, autoPublishOverride: event.target.checked },
+                                    }))}
+                                    className="h-4 w-4 rounded border-gray-300 text-blue-600 disabled:opacity-50"
+                                  />
+                                  Trusted auto-publishing
+                                </label>
+                              </div>
+                            </article>
+                          );
+                        })}
+                      </div>
+                      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-gray-600">
+                        <p aria-live="polite">
+                          Showing {(trustPagination.page - 1) * trustPagination.pageSize + 1}-
+                          {Math.min(trustPagination.page * trustPagination.pageSize, trustPagination.total)} of {trustPagination.total} accounts
+                        </p>
+                        <nav aria-label="Trust account search results pagination" className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => searchTrustAccounts(trustSearch, trustPage - 1)}
+                            disabled={loadingTrust || trustPage <= 1}
+                            className="rounded-full border border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-700 disabled:opacity-50"
+                          >
+                            Previous
+                          </button>
+                          <span>Page {trustPagination.page} of {trustPagination.pageCount}</span>
+                          <button
+                            type="button"
+                            onClick={() => searchTrustAccounts(trustSearch, trustPage + 1)}
+                            disabled={loadingTrust || trustPage >= trustPagination.pageCount}
+                            className="rounded-full border border-gray-200 px-3 py-1.5 text-xs font-semibold text-gray-700 disabled:opacity-50"
+                          >
+                            Next
+                          </button>
+                        </nav>
+                      </div>
+                    </>
+                  ) : loadingTrust ? (
+                    <p className="mt-4 text-sm text-gray-500">Loading accounts...</p>
+                  ) : trustAccountsLoaded ? (
+                    <p className="mt-4 text-sm text-gray-500">No matching accounts.</p>
+                  ) : null}
+                </section>
+              </div>
+            )}
+
             {reportsSubtab === 'appeals' && (
+            <>
             <section className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
               <h2 className="mb-4 text-lg font-semibold text-gray-800">Account and posting restriction appeals</h2>
               {appeals.length ? (
@@ -1713,6 +2176,14 @@ export default function AdminModerationPage() {
                     <article key={appeal.id} className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-gray-200 p-4">
                       <div>
                         <p className="font-semibold text-gray-800">{appeal.user?.full_name || appeal.user?.email || 'Account holder'}</p>
+                        {appeal.user_id ? (
+                          <Link
+                            href={`/info/admin/account-oversight?userId=${encodeURIComponent(appeal.user_id)}&review=1`}
+                            className="mt-1 inline-flex text-xs font-semibold text-emerald-700 underline"
+                          >
+                            View Account Review
+                          </Link>
+                        ) : null}
                         <p className="mt-1 text-xs font-semibold uppercase tracking-wide text-sky-800">
                           {appeal.appeal_type === 'account_suspension'
                             ? 'Account suspension appeal'
@@ -1770,6 +2241,8 @@ export default function AdminModerationPage() {
                 </div>
               ) : <p className="text-sm text-gray-500">No appeals on record.</p>}
             </section>
+            <SuspensionAppealsQueue />
+            </>
             )}
 
             {reportsSubtab === 'history' && (
@@ -2202,7 +2675,9 @@ export default function AdminModerationPage() {
           <div className="max-h-[92vh] w-full max-w-6xl overflow-y-auto rounded-2xl bg-white shadow-xl">
             <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-slate-200 bg-white px-5 py-4">
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-red-700">Account suspension review</p>
+                <p className="text-xs font-semibold uppercase tracking-wide text-red-700">
+                  {isAccountInvestigationReview ? 'Account suspension review' : 'Account review'}
+                </p>
                 <h2 id="account-review-title" className="text-xl font-bold text-slate-900">
                   {accountReview?.account?.full_name || accountReview?.account?.email || 'Reported account'}
                 </h2>
@@ -2211,8 +2686,8 @@ export default function AdminModerationPage() {
             </div>
 
             {loadingAccountReview ? (
-              <div className="grid gap-5 p-5 lg:grid-cols-[minmax(0,1fr)_320px]" aria-label="Loading account review">
-                <div className="space-y-5"><AdminPanelSkeleton rows={5} /><AdminPanelSkeleton rows={4} /></div>
+              <div className="grid min-w-0 gap-5 p-5 lg:grid-cols-[minmax(0,1fr)_320px]" aria-label="Loading account review">
+                <div className="min-w-0 space-y-5"><AdminPanelSkeleton rows={5} /><AdminPanelSkeleton rows={4} /></div>
                 <AdminPanelSkeleton rows={4} />
               </div>
             ) : accountReview ? (
@@ -2316,6 +2791,7 @@ export default function AdminModerationPage() {
                     ) : <p className="mt-2 text-sm text-slate-500">Reporter unavailable.</p>}
                   </section>
 
+                  {isAccountInvestigationReview && (
                   <section className="rounded-xl border border-slate-200 p-4">
                     <h3 className="text-sm font-bold text-slate-900">Submit Recommendation</h3>
                     {accountReview.report.status === 'reviewing' ? (
@@ -2345,8 +2821,8 @@ export default function AdminModerationPage() {
                         value={recommendation}
                         onChange={(event) => {
                           setRecommendation(event.target.value)
+                          setSuspensionDurationMonths('0')
                           setSuspensionDurationDays('')
-                          setCustomSuspensionDays('')
                         }}
                         className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                       >
@@ -2384,6 +2860,7 @@ export default function AdminModerationPage() {
                       Submit Investigation
                     </button>
                   </section>
+                  )}
                 </aside>
               </div>
             ) : (
@@ -2430,14 +2907,22 @@ export default function AdminModerationPage() {
                 <input type="radio" name="ban-type" checked={restrictDialog.banType === 'posting'} onChange={() => setRestrictDialog((current) => ({ ...current, banType: 'posting' }))} className="mt-1" />
                 <span><strong>Posting ban</strong> — can still sign in and browse, but cannot publish posts, comments or replies. Can appeal.</span>
               </label>
-              <label className="flex items-start gap-2 text-sm text-gray-700">
-                <input type="radio" name="ban-type" checked={restrictDialog.banType === 'suspension'} onChange={() => setRestrictDialog((current) => ({ ...current, banType: 'suspension' }))} className="mt-1" />
-                <span><strong>Temporary account suspension</strong> — requires a reason and duration.</span>
-              </label>
-              <label className="flex items-start gap-2 text-sm text-gray-700">
-                <input type="radio" name="ban-type" checked={restrictDialog.banType === 'permanent'} onChange={() => setRestrictDialog((current) => ({ ...current, banType: 'permanent', durationMonths: '0', durationDays: '' }))} className="mt-1" />
-                <span><strong>Permanent account ban</strong> — requires a reason and final confirmation.</span>
-              </label>
+              {!isModerator ? (
+                <>
+                  <label className="flex items-start gap-2 text-sm text-gray-700">
+                    <input type="radio" name="ban-type" checked={restrictDialog.banType === 'suspension'} onChange={() => setRestrictDialog((current) => ({ ...current, banType: 'suspension' }))} className="mt-1" />
+                    <span><strong>Temporary account suspension</strong> — requires a reason and duration.</span>
+                  </label>
+                  <label className="flex items-start gap-2 text-sm text-gray-700">
+                    <input type="radio" name="ban-type" checked={restrictDialog.banType === 'permanent'} onChange={() => setRestrictDialog((current) => ({ ...current, banType: 'permanent', durationMonths: '0', durationDays: '' }))} className="mt-1" />
+                    <span><strong>Permanent account ban</strong> — requires a reason and final confirmation.</span>
+                  </label>
+                </>
+              ) : (
+                <p className="rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-900">
+                  Account suspension or ban requires an account investigation and Tourism Officer review. Open View Account to submit a recommendation; this action only limits posting.
+                </p>
+              )}
             </fieldset>
             <label className="mt-4 block text-sm font-medium text-gray-700">
               Reason (shown to the user)
@@ -2547,7 +3032,7 @@ export default function AdminModerationPage() {
               </div>
             )}
             {loadingPostingHistory ? (
-              <div className="space-y-3 py-4" aria-label="Loading posting history">
+              <div className="w-full min-w-0 max-w-full space-y-3 py-4" aria-label="Loading posting history">
                 {[0, 1, 2].map((item) => <div key={item} className="h-16 animate-pulse rounded-xl bg-slate-100" />)}
               </div>
             ) : postingHistory.length ? (
@@ -2632,7 +3117,7 @@ export default function AdminModerationPage() {
             <div className="flex items-start justify-between gap-4">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  Read-only {previewedReport.reportedContent.label}
+                  Report case evidence · {previewedReport.reportedContent.label}
                 </p>
                 <h2 id="reported-content-preview-title" className="mt-1 text-lg font-bold text-slate-900">
                   {previewedReport.reportedContent.title}
@@ -2646,6 +3131,38 @@ export default function AdminModerationPage() {
                 Close
               </button>
             </div>
+            <dl className="mt-4 grid gap-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-600 sm:grid-cols-2">
+              <div><dt className="font-semibold text-slate-800">Case</dt><dd>{previewedReport.id}</dd></div>
+              <div><dt className="font-semibold text-slate-800">Status</dt><dd className="capitalize">{previewedReport.status || 'pending'}</dd></div>
+              <div><dt className="font-semibold text-slate-800">Reported by</dt><dd>{previewedReport.reporter?.full_name || previewedReport.reporter?.email || 'Unknown reporter'}</dd></div>
+              <div><dt className="font-semibold text-slate-800">Report submitted</dt><dd>{new Date(previewedReport.created_at).toLocaleString()}</dd></div>
+              {previewedReport.reportedUser?.full_name && (
+                <div><dt className="font-semibold text-slate-800">Reported account</dt><dd>{previewedReport.reportedUser.full_name}</dd></div>
+              )}
+              {previewedReport.reportedUser?.created_at && (
+                <div><dt className="font-semibold text-slate-800">Account created</dt><dd>{new Date(previewedReport.reportedUser.created_at).toLocaleDateString()}</dd></div>
+              )}
+              {previewedReport.reportedContent.sourceAuthorId && (
+                <div><dt className="font-semibold text-slate-800">Original author ID</dt><dd>{previewedReport.reportedContent.sourceAuthorId}</dd></div>
+              )}
+            </dl>
+            {previewedReport.reportedContent.isPreservedSnapshot ? (
+              <p className="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">
+                This read-only snapshot was captured when the report was submitted. Later edits or deletion of the original content do not change this evidence.
+                {previewedReport.reportedContent.snapshotCapturedAt ? ` Captured ${new Date(previewedReport.reportedContent.snapshotCapturedAt).toLocaleString()}.` : ''}
+              </p>
+            ) : (
+              <p className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+                This report predates evidence snapshots. The content shown below is the current item and may have changed since the report was submitted.
+              </p>
+            )}
+            {previewedReport.reportedContent.sourceAvailable && previewedReport.reportedContent.href ? (
+              <a href={previewedReport.reportedContent.href} target="_blank" rel="noreferrer" className="mt-3 inline-flex text-sm font-semibold text-blue-700 underline">
+                Open current content
+              </a>
+            ) : (
+              <p className="mt-3 text-sm text-slate-600">The original item is no longer available; review the preserved snapshot below.</p>
+            )}
             {previewedReport.reported_item_table === 'info_blogs' && (
               <div className="mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-500">
                 {previewedReport.reportedUser?.full_name && <span>{previewedReport.reportedUser.full_name}</span>}
@@ -2683,12 +3200,50 @@ export default function AdminModerationPage() {
                 className="mt-4 max-h-96 w-full rounded-xl object-contain"
               />
             ))}
+            {previewedReport.reportedContent.videos?.map((videoUrl) => (
+              <video
+                key={videoUrl}
+                src={videoUrl}
+                controls
+                preload="metadata"
+                className="mt-4 max-h-96 w-full rounded-xl bg-black"
+              />
+            ))}
             {previewedReport.reportedContent.photoUrl && (
               <img
                 src={previewedReport.reportedContent.photoUrl}
                 alt="Reported content"
                 className="mt-4 max-h-96 w-full rounded-xl object-contain"
               />
+            )}
+            {previewedReport.reportedContent.context && (
+              <section className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <h3 className="text-sm font-semibold text-slate-800">Related content context</h3>
+                {(() => {
+                  const context = previewedReport.reportedContent.context
+                  const contextContent = context.content || {}
+                  const contextTitle = contextContent.title || contextContent.name || 'Related item'
+                  const contextBody = contextContent.content || contextContent.body || contextContent.excerpt || contextContent.description
+                  return (
+                    <>
+                      <p className="mt-1 text-sm font-medium text-slate-700">{contextTitle}</p>
+                      {context.contentCreatedAt && (
+                        <p className="mt-1 text-xs text-slate-500">
+                          Published {new Date(context.contentCreatedAt).toLocaleString()}
+                        </p>
+                      )}
+                      {contextBody ? (
+                        <div
+                          className="prose prose-slate mt-2 max-w-none break-words text-sm"
+                          dangerouslySetInnerHTML={{
+                            __html: sanitizeReportedContentPreview(contextBody).replace(/\n/g, '<br />'),
+                          }}
+                        />
+                      ) : null}
+                    </>
+                  )
+                })()}
+              </section>
             )}
             {previewedReport.reportedContent.editable?.content
               || previewedReport.reportedContent.editable?.body

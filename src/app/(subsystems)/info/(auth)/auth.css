@@ -2,6 +2,22 @@
   color: #0f172a;
 }
 
+.auth-page .auth-message {
+  border-color: #bfdbfe !important;
+  background-color: rgba(255, 255, 255, 0.96) !important;
+  color: #1e3a8a !important;
+}
+
+.auth-page .auth-verification-note {
+  border-color: #bfdbfe !important;
+  background-color: #eff6ff !important;
+  color: #1e3a8a !important;
+}
+
+.auth-page .auth-verification-note svg {
+  color: #1d4ed8 !important;
+}
+
 .auth-page input:not([type='checkbox']) {
   border-color: #cbd5e1 !important;
   background-color: #fff !important;

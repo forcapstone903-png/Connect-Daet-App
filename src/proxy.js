@@ -12,6 +12,7 @@ import {
   isSuspendedAccountApiAllowed,
   isSuspendedAccountPageAllowed,
 } from './lib/restrictedAccountAccess.mjs'
+import { getUserContentPath } from './lib/userContentRoutes.mjs'
 
 // Routes that already-authenticated users should never sit on. Sitting on these
 // was the source of the flicker/glitch: pages like /visitor pushed an authed
@@ -626,14 +627,24 @@ async function handleRequest(request) {
   const isAdmin = loggedIn && isStaffRole(serverSession?.role)
   const isAdminRoute = pathname === '/info/admin' || pathname.startsWith('/info/admin/')
   const isVisitorRoute = pathname === '/info/visitor' || pathname.startsWith('/info/visitor/')
-  // The places directory (list + detail) is shared by guests and signed-in
-  // users, so it is exempt from the "signed-in users leave /info/visitor" rule.
-  const isVisitorTouristSpotDetailRoute = /^\/info\/visitor\/(tourist-spots|alerts)(\/[^/]+)?$/.test(normalizedPathname)
+  const userContentPath = getUserContentPath(normalizedPathname)
+  if (
+    loggedIn
+    && !isAdmin
+    && userContentPath
+    && !['pending', 'suspended'].includes(currentAccountStatus)
+  ) {
+    const userContentUrl = request.nextUrl.clone()
+    userContentUrl.pathname = userContentPath
+    return NextResponse.redirect(userContentUrl)
+  }
+
+  const isSharedVisitorContentRoute = /^\/info\/visitor\/(tourist-spots|alerts)(\/[^/]+)?$/.test(normalizedPathname)
 
   if (
     loggedIn
     && isVisitorRoute
-    && !isVisitorTouristSpotDetailRoute
+    && !isSharedVisitorContentRoute
     && !['pending', 'suspended'].includes(currentAccountStatus)
   ) {
     return NextResponse.redirect(

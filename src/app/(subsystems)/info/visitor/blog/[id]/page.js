@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import VisitorBackButton from '@/app/(subsystems)/info/components/visitor/VisitorBackButton'
+import BlogReadingProgress from '@/app/(subsystems)/info/components/user/BlogReadingProgress'
 import { trackUserActivity } from '@/lib/trackActivity'
 import { getAuthCookieFromDocument } from '@/lib/authCookies'
 import { getStoryRecommendationCategories } from '@/lib/userInterests'
@@ -483,10 +484,12 @@ export default function PublicBlogDetailPage() {
             )}
 
             {blog.content && (
-              <div
-                className="medium-article-content prose prose-sm max-w-none"
-                dangerouslySetInnerHTML={{ __html: addContentHeadingIds(sanitizeRichText(blog.content)).replace(/\n/g, '<br />') }}
-              />
+              <BlogReadingProgress blogId={blog.id} userId={userId}>
+                <div
+                  className="medium-article-content prose prose-sm max-w-none"
+                  dangerouslySetInnerHTML={{ __html: addContentHeadingIds(sanitizeRichText(blog.content)).replace(/\n/g, '<br />') }}
+                />
+              </BlogReadingProgress>
             )}
           </div>
 

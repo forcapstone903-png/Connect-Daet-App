@@ -2,6 +2,7 @@ import {
   getAutoPublishEligibility,
   scoreModerationSignals,
 } from './moderationWorkflow.mjs'
+import { findProfanityMatches } from './profanityFilter.mjs'
 
 const MEDIA_SCAN_TIMEOUT_MS = 8000
 const SHORTENER_HOSTS = new Set([
@@ -62,7 +63,7 @@ function getSuspiciousLinkCount(text) {
   }, Math.max(0, urls.length - 2))
 }
 
-function isNearDuplicate(candidate, existing) {
+export function isNearDuplicate(candidate, existing) {
   const normalizedCandidate = normalizeText(candidate)
   if (normalizedCandidate.length < 40) return false
   for (const row of existing) {
@@ -100,7 +101,7 @@ function validateMediaScanResult(result) {
   }
 }
 
-async function scanMedia(blog) {
+export async function scanMedia(blog) {
   const urls = [
     blog.featured_image,
     ...(Array.isArray(blog.images) ? blog.images : []),
@@ -156,11 +157,27 @@ function defaultAutoPublishPolicy(settings) {
   }
 }
 
-function getReadableReason(risk, mediaScan) {
+function getReadableReason(risk, mediaScan, eligibility) {
   if (risk.flags.includes('critical_policy_signal')) return 'A critical safety signal requires priority human review.'
   if (risk.flags.includes('moderation_check_unavailable')) return 'A required moderation check was unavailable; the post was held for review.'
   if (risk.flags.includes('media_scan_unavailable')) return mediaScan.reason
   if (risk.flags.length) return `Automated checks flagged: ${risk.flags.join(', ')}.`
+  const unmetRequirements = Object.entries(eligibility.requirements)
+    .filter(([, passed]) => !passed)
+    .map(([requirement]) => ({
+      enabled: 'auto-publishing is disabled by site policy',
+      accountAge: 'the account has not reached the minimum age',
+      approvedPosts: 'the account has not reached the approved-post requirement',
+      rejectionLimit: 'the account exceeds the rejection limit',
+      violationLimit: 'the account exceeds the violation limit',
+      postingRate: 'the account exceeds the recent posting limit',
+      noValidReports: 'the account has reports that require review',
+      lowRisk: 'the submission risk is above the auto-publish threshold',
+      noCriticalSignals: 'the submission contains a critical safety signal',
+      allChecksPassed: 'one or more required safety checks did not pass',
+    })[requirement])
+  if (unmetRequirements.length) return `Auto-publishing requirements not met: ${unmetRequirements.join('; ')}.`
+  if (eligibility.eligible) return 'Automated checks passed and the submission met the auto-publishing requirements.'
   return 'Automated checks passed; this account does not yet meet the configured auto-publishing requirements.'
 }
 
@@ -175,10 +192,15 @@ async function executeQuery(query, label) {
 }
 
 async function getModerationInputs(client, blog) {
-  const [settingsResult, contextResult, duplicateResult] = await Promise.all([
+  const [settingsResult, contextResult, duplicateResult, trustResult] = await Promise.all([
     executeQuery(client.from('admin_app_settings').select('value').eq('id', 'moderation').maybeSingle(), 'Moderation settings lookup failed'),
-    executeQuery(client.rpc('get_blog_moderation_context', { p_blog_id: blog.id }), 'Author history lookup failed'),
+    executeQuery(client.rpc('get_user_posting_context', {
+      p_user_id: blog.created_by,
+      p_excluded_table: 'info_blogs',
+      p_excluded_id: blog.id,
+    }), 'Author history lookup failed'),
     executeQuery(client.from('info_blogs').select('title, content').in('approval_status', ['pending', 'approved']).neq('id', blog.id).order('created_at', { ascending: false }).limit(200), 'Duplicate-content lookup failed'),
+    executeQuery(client.from('user_trust_profiles').select('is_verified, auto_publish_override').eq('user_id', blog.created_by).maybeSingle(), 'Account trust lookup failed'),
   ])
   if (!contextResult.data) throw new Error('Author moderation context is unavailable.')
 
@@ -186,6 +208,77 @@ async function getModerationInputs(client, blog) {
     settings: settingsResult.data?.value || {},
     history: contextResult.data,
     duplicateContent: isNearDuplicate(`${blog.title || ''} ${blog.content || ''}`, duplicateResult.data || []),
+    trust: trustResult.data,
+  }
+}
+
+function moderationSettings(value) {
+  const root = value && typeof value === 'object' ? value : {}
+  const nested = root.moderation && typeof root.moderation === 'object' && !Array.isArray(root.moderation)
+    ? value.moderation
+    : {}
+  return {
+    ...root,
+    ...nested,
+    ...(root.autoPublish !== undefined ? { autoPublish: root.autoPublish } : {}),
+    ...(root.profanityTerms !== undefined ? { profanityTerms: root.profanityTerms } : {}),
+  }
+}
+
+export function evaluateModerationSubmission({
+  title = '',
+  content = '',
+  settings: rawSettings = {},
+  history = {},
+  duplicateContent = false,
+  mediaScan,
+  trustedAccount = false,
+}) {
+  const settings = moderationSettings(rawSettings)
+  const terms = Array.isArray(settings.profanityTerms) ? settings.profanityTerms : []
+  const criticalTerms = Array.isArray(settings.criticalTerms) ? settings.criticalTerms : []
+  const combinedText = `${title || ''} ${content || ''}`
+  const configuredTermMatches = findProfanityMatches(combinedText, terms).length
+  const criticalViolation = hasCriticalThreat(combinedText, criticalTerms)
+  const linkCount = getSuspiciousLinkCount(combinedText)
+  const score = scoreModerationSignals({
+    criticalViolation,
+    configuredTermMatches,
+    suspiciousLinks: linkCount,
+    duplicateContent,
+    recentSubmissions: history.recentSubmissions,
+    validReports: history.validReports,
+    previousRejections: history.rejectedPosts,
+    previousViolations: history.violations,
+    mediaScan,
+  })
+  const checksPassed = score.flags.length === 0
+    && mediaScan?.available === true
+    && mediaScan.safe === true
+    && !criticalViolation
+  const eligibility = getAutoPublishEligibility({
+    risk: { ...score, criticalViolation: criticalViolation || mediaScan?.critical, checksPassed },
+    history,
+    policy: defaultAutoPublishPolicy(settings),
+    trustedAccount,
+  })
+
+  return {
+    autoPublish: eligibility.eligible && !score.requiresHumanReview,
+    score,
+    reason: getReadableReason(score, mediaScan, eligibility),
+    details: {
+      accountAgeDays: history.accountAgeDays,
+      approvedPosts: history.approvedPosts,
+      rejectedPosts: history.rejectedPosts,
+      violations: history.violations,
+      recentSubmissions: history.recentSubmissions,
+      validReports: history.validReports,
+      duplicateContent,
+      trustedAccount,
+      mediaScan: { available: mediaScan?.available === true, safe: mediaScan?.safe === true, flags: mediaScan?.flags || [] },
+      autoPublishRequirements: eligibility.requirements,
+    },
   }
 }
 
@@ -221,49 +314,19 @@ export async function processBlogModeration(client, blogId, { forcedReviewReason
       getModerationInputs(client, blog),
       scanMedia(blog),
     ])
-    const settings = inputs.settings?.moderation && typeof inputs.settings.moderation === 'object'
-      ? inputs.settings.moderation
-      : inputs.settings
-    const terms = Array.isArray(settings?.profanityTerms) ? settings.profanityTerms : []
-    const criticalTerms = Array.isArray(settings?.criticalTerms) ? settings.criticalTerms : []
-    const combinedText = `${blog.title || ''} ${blog.content || ''}`
-    const configuredTermMatches = getTermMatchCount(combinedText, terms)
-    const criticalViolation = hasCriticalThreat(combinedText, criticalTerms)
-    const linkCount = getSuspiciousLinkCount(combinedText)
-
-    score = scoreModerationSignals({
-      criticalViolation,
-      configuredTermMatches,
-      suspiciousLinks: linkCount,
-      duplicateContent: inputs.duplicateContent,
-      recentSubmissions: inputs.history.recentSubmissions,
-      validReports: inputs.history.validReports,
-      previousRejections: inputs.history.rejectedPosts,
-      previousViolations: inputs.history.violations,
-      mediaScan,
-    })
-    const checksPassed = score.flags.length === 0
-      && mediaScan.available
-      && mediaScan.safe
-      && !criticalViolation
-    const eligibility = getAutoPublishEligibility({
-      risk: { ...score, criticalViolation: criticalViolation || mediaScan.critical, checksPassed },
+    const assessment = evaluateModerationSubmission({
+      title: blog.title,
+      content: blog.content,
+      settings: inputs.settings,
       history: inputs.history,
-      policy: defaultAutoPublishPolicy(settings),
-    })
-    autoPublish = eligibility.eligible && !score.requiresHumanReview
-    reason = getReadableReason(score, mediaScan)
-    details = {
-      accountAgeDays: inputs.history.accountAgeDays,
-      approvedPosts: inputs.history.approvedPosts,
-      rejectedPosts: inputs.history.rejectedPosts,
-      violations: inputs.history.violations,
-      recentSubmissions: inputs.history.recentSubmissions,
-      validReports: inputs.history.validReports,
       duplicateContent: inputs.duplicateContent,
-      mediaScan: { available: mediaScan.available, safe: mediaScan.safe, flags: mediaScan.flags },
-      autoPublishRequirements: eligibility.requirements,
-    }
+      mediaScan,
+      trustedAccount: inputs.trust?.is_verified === true && inputs.trust?.auto_publish_override === true,
+    })
+    autoPublish = assessment.autoPublish
+    score = assessment.score
+    reason = assessment.reason
+    details = assessment.details
   } catch (error) {
     failed = true
     score = {

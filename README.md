@@ -220,7 +220,7 @@ Supabase is the system's managed data service. The app uses tourism and communit
 - **Shared application utilities:** `src/lib/`.
 - **Database migration history:** `supabase/migrations/`.
 - **Onboarding preference storage:** apply `supabase/migrations/075_user_feed_preferences_unique_user.sql` so the one-row-per-user upsert has a matching unique index.
-- **Supplementary documentation:** `docs/`, `SUPABASE_SETUP.md`, and Supabase project READMEs.
+- **Supplementary documentation:** `docs/`, including the Supabase setup guide and project READMEs.
 
 ## 9. Security and production readiness
 
@@ -284,7 +284,7 @@ The application has moderation surfaces; a complete written policy, response SLA
 - [ ] Test permission denied, unsupported browser, offline, expired subscription, retry/failure, notification click-through, and iOS installed-PWA flows.
 - [ ] Communicate that delivery is best-effort unless a durable retry/queue and monitoring process is added.
 
-See [`supabase/functions/push/README.md`](./supabase/functions/push/README.md), [`docs/notification-delivery.md`](./docs/notification-delivery.md), and [`docs/web-push-vite-setup.md`](./docs/web-push-vite-setup.md). The last document has Vite-oriented historical examples; this repository is Next.js, so follow its Next.js-specific instructions rather than copying the Vite startup snippet.
+See [`docs/supabase/functions/push/README.md`](./docs/supabase/functions/push/README.md), [`docs/notification-delivery.md`](./docs/notification-delivery.md), and [`docs/web-push-vite-setup.md`](./docs/web-push-vite-setup.md). The last document has Vite-oriented historical examples; this repository is Next.js, so follow its Next.js-specific instructions rather than copying the Vite startup snippet.
 
 ## 11. ISO/IEC 25010 evaluation plan
 
@@ -387,9 +387,9 @@ A successful local build or test run validates only the tested code paths. It do
 
 ## 14. Project references
 
-- [Supabase setup](./SUPABASE_SETUP.md)
-- [Supabase directory overview](./supabase/README.md)
-- [Push Edge Function setup](./supabase/functions/push/README.md)
+- [Supabase setup](./docs/SUPABASE_SETUP.md)
+- [Supabase directory overview](./docs/supabase/README.md)
+- [Push Edge Function setup](./docs/supabase/functions/push/README.md)
 - [Notification delivery behavior](./docs/notification-delivery.md)
 - [Visitor page data and behavior](./docs/visitor-page.md)
 - [Site visit analytics](./docs/site-visit-analytics.md)

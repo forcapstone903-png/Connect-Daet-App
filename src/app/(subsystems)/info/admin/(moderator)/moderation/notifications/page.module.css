@@ -73,7 +73,11 @@
 }
 
 .notificationList {
+  box-sizing: border-box;
   display: grid;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
   gap: 0.625rem;
   margin: 0;
   padding: 0.875rem;

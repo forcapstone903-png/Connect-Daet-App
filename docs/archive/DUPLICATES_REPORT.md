@@ -545,7 +545,7 @@ remaining candidates are explicitly not classified as removable.
   `/info/admin/analytics#engagement`; no distinct engagement workflow was
   found that justifies merging them.
 - The four root Supabase documents now direct readers to `SUPABASE_SETUP.md`,
-  the canonical operations guide. `supabase/README.md` summarizes the current
+  the canonical operations guide. `docs/supabase/README.md` summarizes the current
   directory layout and points to that guide. Migration IDs and the linked
   history discrepancy were verified read-only; no migration file changed.
 - No shared-code extraction was made from jscpd clones. Authentication

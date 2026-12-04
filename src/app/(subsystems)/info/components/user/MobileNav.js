@@ -4,13 +4,15 @@ import { useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import Image from 'next/image'
 import sidebarBackground from '@/app/(subsystems)/info/assets/images/rename_sidebar.png'
-import { usePathname } from 'next/navigation'
-import { Bookmark, CalendarDays, CircleHelp, FilePenLine, Home, MessageCircle, Newspaper, Plus, PlusCircle, Search, Trophy, UserRound } from 'lucide-react'
+import { usePathname, useSearchParams } from 'next/navigation'
+import { Bookmark, CalendarDays, CircleHelp, Home, LogOut, MapPin, MessageCircle, MessageSquare, Newspaper, Plus, PlusCircle, Search, Settings, Trophy, UserRound } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { getStoredSessionObject } from '@/lib/authCookies'
+import { performLogout } from '@/lib/clientLogout'
 import { useRealtimeRefresh } from '@/lib/useRealtimeRefresh'
 import { useUserSettings } from '@/components/UserSettingsProvider'
 import { getActiveNavigationHref } from '@/lib/routeMatching.mjs'
+import ConfirmationModal from '@/app/(subsystems)/info/components/ConfirmationModal'
 
 function readStoredUserId() {
   if (typeof window === 'undefined') return ''
@@ -44,19 +46,20 @@ const navigationSections = [
     ],
   },
   {
-    id: 'my-content',
-    labelKey: 'navigation.section.myContent',
+    id: 'discover',
+    labelKey: 'navigation.section.discover',
     items: [
-      { href: '/info/user/drafts', labelKey: 'common.drafts', icon: FilePenLine },
-      { href: '/info/user/events/calendar', labelKey: 'common.eventCalendar', icon: CalendarDays },
-      { href: '/info/user/blog-submissions', labelKey: 'common.myBlogPosts', icon: Newspaper },
+      { href: '/info/user/forums', labelKey: 'common.forum', icon: MessageSquare },
+      { href: '/info/user/tourist-spots', labelKey: 'common.touristSpot', icon: MapPin },
+      { href: '/info/user/search?type=blogs', labelKey: 'common.blogs', icon: Newspaper },
+      { href: '/info/user/events', labelKey: 'common.events', icon: CalendarDays },
     ],
   },
   {
     id: 'community',
     labelKey: 'navigation.section.community',
     items: [
-      { href: '/info/user/blogs/new', labelKey: 'common.createPost', icon: PlusCircle, exact: true },
+      { href: '/info/user/blogs/new?share=community_post', labelKey: 'common.createPost', icon: PlusCircle, exact: true },
       { href: '/info/user/messaging', labelKey: 'common.messages', icon: MessageCircle, badgeKey: 'unreadMessages' },
     ],
   },
@@ -73,6 +76,7 @@ const navigationSections = [
     labelKey: 'navigation.section.account',
     items: [
       { href: '/info/user/profile', labelKey: 'common.profile', icon: UserRound },
+      { href: '/info/user/settings', labelKey: 'common.settings', icon: Settings },
       { href: '/info/user/dashboard#faq-heading', label: 'Frequently asked questions', icon: CircleHelp },
     ],
   },
@@ -82,12 +86,15 @@ const navItems = navigationSections.flatMap((section) => section.items.filter((i
 export default function MobileNav({ mobileOnly = false }) {
   const { t } = useUserSettings()
   const pathname = usePathname()
-  const activeSidebarHref = getActiveNavigationHref(pathname, navItems)
+  const searchParams = useSearchParams()
+  const activeSidebarHref = getActiveNavigationHref(pathname, navItems, searchParams)
   const [unreadAlerts, setUnreadAlerts] = useState(0)
   const [unreadMessages, setUnreadMessages] = useState(0)
   const [commentsSheetOpen, setCommentsSheetOpen] = useState(false)
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false)
   const [desktopNavigationCollapsed, setDesktopNavigationCollapsed] = useState(false)
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false)
+  const [loggingOut, setLoggingOut] = useState(false)
   const [followingUsers, setFollowingUsers] = useState([])
   const [followingLoading, setFollowingLoading] = useState(false)
   const [followingError, setFollowingError] = useState('')
@@ -397,11 +404,36 @@ export default function MobileNav({ mobileOnly = false }) {
     setMobileDrawerOpen(false)
   }
 
+  const handleLogout = async () => {
+    setLoggingOut(true)
+    try {
+      await performLogout()
+    } catch (error) {
+      console.error('Logout failed:', error)
+    } finally {
+      window.location.assign('/info/login')
+    }
+  }
+
+  const renderLogoutButton = () => (
+    <button
+      type="button"
+      onClick={() => {
+        closeNavigationAfterSelection()
+        setShowLogoutConfirm(true)
+      }}
+      className="usr-press flex min-h-11 w-full items-center justify-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold text-rose-300 transition hover:bg-rose-500/15 hover:text-rose-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300"
+    >
+      <LogOut className="h-5 w-5 shrink-0" aria-hidden="true" />
+      <span>{t('common.logOut')}</span>
+    </button>
+  )
+
   const isVisitor = pathname === '/info/visitor' || pathname.startsWith('/info/visitor/')
   const mobileNavigationItems = [
     { href: isVisitor ? '/info/visitor' : '/info/user/dashboard', label: t('common.home'), icon: Home, exact: true },
     { href: isVisitor ? '/info/visitor/search' : '/info/user/search', label: t('common.search'), icon: Search },
-    { href: '/info/user/blogs/new', label: t('common.create'), icon: Plus, exact: true, isCreate: true },
+    { href: '/info/user/blogs/new?share=community_post', label: t('common.create'), icon: Plus, exact: true, isCreate: true },
     { href: '/info/user/messaging', label: t('common.messages'), icon: MessageCircle, unreadCount: unreadMessages },
     { href: '/info/user/profile', label: t('common.profile'), icon: UserRound },
   ]
@@ -509,6 +541,9 @@ export default function MobileNav({ mobileOnly = false }) {
         <nav aria-label="Main" className="usr-desktop-sidebar-nav min-h-0 flex-1 overflow-y-auto px-3 py-4">
           {renderNavigationSections('desktop', undefined)}
         </nav>
+        <div className="border-t border-white/10 px-3 py-3">
+          {renderLogoutButton()}
+        </div>
       </aside>}
       {!commentsSheetOpen && mobileDrawerOpen && (
         <div className="usr-navigation-drawer-overlay fixed inset-x-0 bottom-0 top-[100px] z-40 lg:hidden">
@@ -578,9 +613,23 @@ export default function MobileNav({ mobileOnly = false }) {
                 )}
               </section>
             </nav>
+            <div className="border-t border-white/10 px-3 py-3">
+              {renderLogoutButton()}
+            </div>
           </aside>
         </div>
       )}
+      <ConfirmationModal
+        isOpen={showLogoutConfirm}
+        title={t('common.confirmLogout')}
+        message={t('common.confirmLogoutMessage')}
+        confirmText={loggingOut ? t('common.loggingOut') : t('common.logOut')}
+        cancelText={t('common.cancel')}
+        isDangerous
+        hideNavigation
+        onConfirm={handleLogout}
+        onCancel={() => setShowLogoutConfirm(false)}
+      />
     </>
   )
 }

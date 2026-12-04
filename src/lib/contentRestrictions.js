@@ -90,5 +90,5 @@ export function describeSuspension(suspension) {
   const until = suspension?.expires_at
     ? ` until ${new Date(suspension.expires_at).toLocaleString('en-PH', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Manila' })}`
     : ''
-  return `This account is suspended${until}. You can still browse, comment, and react. To appeal, open the account appeal option in your account notice.`
+  return `This account is suspended${until}. You can browse content but cannot post, comment, react, or message other users. To appeal, open the account appeal option in your account notice.`
 }

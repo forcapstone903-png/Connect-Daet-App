@@ -4,6 +4,13 @@ export const DEFAULT_REWARD_SETTINGS = Object.freeze({
     approved_blog: { label: 'Approved blog post', enabled: true, points: 10 },
     comment: { label: 'Helpful comment', enabled: true, points: 0.01 },
   },
+  blog_reading: {
+    enabled: true,
+    points: 10,
+    completion_percent: 75,
+    daily_limit: 5,
+    section_dwell_seconds: 2,
+  },
   rewards: [
     { id: 'local-food-voucher', title: 'Local food voucher', description: '', points: 500, enabled: true },
     { id: 'weekend-attraction-pass', title: 'Weekend attraction pass', description: '', points: 900, enabled: true },
@@ -44,6 +51,33 @@ export function validateRewardSettings(value) {
       return { error: `Points for ${key} must be between 0 and 1,000 with at most two decimal places.` }
     }
     actions[key] = { ...DEFAULT_REWARD_SETTINGS.actions[key], enabled: action.enabled, points }
+  }
+
+  const blogReadingValue = value.blog_reading || DEFAULT_REWARD_SETTINGS.blog_reading
+  if (!blogReadingValue || typeof blogReadingValue !== 'object' || Array.isArray(blogReadingValue)) {
+    return { error: 'Blog-reading reward settings must be an object.' }
+  }
+  if (typeof blogReadingValue.enabled !== 'boolean') {
+    return { error: 'The blog-reading reward enabled state must be a boolean.' }
+  }
+  const blogReading = {
+    enabled: blogReadingValue.enabled,
+    points: Number(blogReadingValue.points),
+    completion_percent: Number(blogReadingValue.completion_percent),
+    daily_limit: Number(blogReadingValue.daily_limit),
+    section_dwell_seconds: Number(blogReadingValue.section_dwell_seconds),
+  }
+  if (!Number.isInteger(blogReading.points) || blogReading.points < 0 || blogReading.points > 1000) {
+    return { error: 'Blog-reading points must be a whole number between 0 and 1,000.' }
+  }
+  if (!Number.isInteger(blogReading.completion_percent) || blogReading.completion_percent < 1 || blogReading.completion_percent > 100) {
+    return { error: 'The blog-reading completion percentage must be between 1 and 100.' }
+  }
+  if (!Number.isInteger(blogReading.daily_limit) || blogReading.daily_limit < 1 || blogReading.daily_limit > 50) {
+    return { error: 'The daily blog-reading limit must be between 1 and 50.' }
+  }
+  if (!Number.isInteger(blogReading.section_dwell_seconds) || blogReading.section_dwell_seconds < 1 || blogReading.section_dwell_seconds > 60) {
+    return { error: 'The section visibility time must be between 1 and 60 seconds.' }
   }
 
   if (!Array.isArray(value.rewards) || value.rewards.length > 50) {
@@ -110,7 +144,7 @@ export function validateRewardSettings(value) {
     milestones.push({ name: milestone.name.trim(), description: milestone.description.trim(), points })
   }
 
-  const settings = { actions, rewards, milestones }
+  const settings = { actions, blog_reading: blogReading, rewards, milestones }
   if (new TextEncoder().encode(JSON.stringify(settings)).length > MAX_SETTING_BYTES) {
     return { error: 'Reward settings exceed the supported size limit.' }
   }

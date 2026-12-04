@@ -3,24 +3,43 @@ const POINT_REWARDS = Object.freeze({
   APPROVED_POST: 10,
 })
 
+const LEVEL_THRESHOLDS = Object.freeze([0, 120, 350, 800, 1500, 2500])
+
+function normalizePoints(points = 0) {
+  const value = Number(points)
+  return Number.isFinite(value) ? Math.max(0, value) : 0
+}
+
 function getLevelFromPoints(points = 0) {
-  if (points >= 2500) return 6
-  if (points >= 1500) return 5
-  if (points >= 800) return 4
-  if (points >= 350) return 3
-  if (points >= 120) return 2
+  const totalPoints = normalizePoints(points)
+  for (let index = LEVEL_THRESHOLDS.length - 1; index >= 0; index -= 1) {
+    if (totalPoints >= LEVEL_THRESHOLDS[index]) return index + 1
+  }
   return 1
 }
 
-function getLevelProgress(points = 0) {
-  if (points <= 0) return 0
-  if (points < 120) return Math.min(100, Math.round((points / 120) * 100))
-  if (points < 350) return Math.min(100, Math.max(20, Math.round(20 + ((points - 120) / (350 - 120)) * 80)))
-  if (points < 800) return 100
-  if (points < 1500) return Math.min(100, Math.round((points / 1500) * 100))
-  if (points < 2500) return Math.min(100, Math.round((points / 2500) * 100))
+function getLevelProgressDetails(points = 0) {
+  const totalPoints = normalizePoints(points)
+  const currentLevel = getLevelFromPoints(totalPoints)
+  const currentLevelPoints = LEVEL_THRESHOLDS[currentLevel - 1]
+  const nextLevelPoints = LEVEL_THRESHOLDS[currentLevel] ?? null
+  const progress = nextLevelPoints === null
+    ? 100
+    : Math.max(0, Math.min(100, Math.round(
+      ((totalPoints - currentLevelPoints) / (nextLevelPoints - currentLevelPoints)) * 100,
+    )))
 
-  return 100
+  return {
+    currentLevel,
+    progress,
+    nextLevel: nextLevelPoints === null ? null : currentLevel + 1,
+    nextLevelPoints,
+    pointsToNextLevel: nextLevelPoints === null ? null : Math.max(0, nextLevelPoints - totalPoints),
+  }
+}
+
+function getLevelProgress(points = 0) {
+  return getLevelProgressDetails(points).progress
 }
 
 function getDailyStreak(dates = []) {
@@ -77,6 +96,7 @@ module.exports = {
   POINT_REWARDS,
   getLevelFromPoints,
   getLevelProgress,
+  getLevelProgressDetails,
   getDailyStreak,
   getRewardBadges,
 }

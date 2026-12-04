@@ -2,7 +2,7 @@
 
 **Audit date:** 2026-12-02  
 **Phase status:** Complete — read-only audit and implementation plan  
-**Implementation status:** No feature code or database changes made
+**Implementation status:** Rating-only submissions are implemented locally; migration 153 is not applied. Other findings remain open.
 
 ## Executive summary
 
@@ -41,21 +41,22 @@ database was queried and no production data was changed.
 - **Sessions and access:** HTTP-only `daet_secure_session`, checked by
   `src/proxy.js` and `src/lib/serverAuth.js`; admin APIs use
   `src/lib/adminApiAuth.js` and shared staff-role rules.
-- **Database:** Local migration files are present through ID 149. The
-  [migration reconciliation runbook](./migration-reconciliation.md) still
-  describes a different local/remote baseline (including remote-only 147–152).
-  Treat migration deployment as blocked until the database owner reconciles
-  authoritative history; this audit did not contact the remote database.
+- **Database:** Local migration files now extend through ID 153, but the
+  [migration reconciliation runbook](./migration-reconciliation.md) describes
+  a different local/remote baseline involving IDs 147–152. Treat migration
+  deployment as blocked until the database owner reconciles authoritative
+  history; this audit did not contact the remote database.
 - **Automated tests:** 57 Node test files under `src/lib` and one Playwright
   spec, [`tests/connect-daet.smoke.spec.js`](../tests/connect-daet.smoke.spec.js).
   Existing unit tests cover several of the requested domain workflows, but
   there are no authenticated, database-backed Playwright suites for the 14
   requirements. `playwright.config.js` targets port 3000 and reuses an existing
   server, which can run tests against a stale process.
-- **Existing responsive baseline:** The current smoke spec checks 11 public
-  and authentication routes at the nine requested widths. It verifies
-  overflow and the admin sidebar-width token, but not protected role pages or
-  the interactions in this task.
+- **Existing responsive baseline:** The smoke spec checks public and
+  authentication routes at the nine requested widths, guest redirects from
+  protected routes, and visitor navigation/login interactions. An optional
+  authenticated role matrix is available when local test-account storage states
+  are supplied; it has not run in this workspace.
 - **Documentation drift:** The modified
   [feature/file map](./feature-file-map.md) refers to a starter Playwright
   filename that is not present and lists a `NotificationBell` component that is
@@ -66,7 +67,7 @@ database was queried and no production data was changed.
 
 | # | Requirement | Status | Existing implementation and confirmed gaps |
 |---|---|---|---|
-| 1 | Flexible 1–5 star rating | **PARTIAL** | `RatingsReviews` and `StarRating` support 1–5 selection, rating updates, review summaries, and upsert. Database migrations enforce one rating per user/place and maintain aggregates. The form labels rating optional, but submission requires a rating and non-empty review text, while the schema permits a nullable rating. Confirm the intended rating-only behavior and align UI, validation, and tests. |
+| 1 | Flexible 1–5 star rating | **IMPLEMENTED LOCALLY; MIGRATION PENDING** | `RatingsReviews` and `StarRating` support 1–5 selection, rating updates, review summaries, and upsert. A submission may now contain a rating, written review, or both; empty submissions are rejected. Migration 153 updates the database check to permit rating-only entries. Apply only after database migration history is reconciled. |
 | 2 | Guest interaction restrictions | **IMPLEMENTED; hardening needed** | Reactions, comments, blog comments, and forum replies require a signed-in server session; comment/reply routes also check account restrictions and validate inputs. The reaction API uses a service-role client but does not verify that its target exists and is visible before writing. Retain the server checks and add unauthorized and target-integrity tests. |
 | 3 | Active menu highlighting | **PARTIAL** | Shared `getActiveNavigationHref` supports query-aware matches and is unit-tested. `VisitorNavbar` uses a separate `pathname.startsWith(matchPrefix)` check, so the Blogs item can appear active on other `/info/visitor/search` categories. |
 | 4 | Navigation and breadcrumbs | **PARTIAL** | Route matching and breadcrumb helpers/tests exist. The visitor navbar bypasses the query-aware helper; route-level browser-history, nested-route, and role-based breadcrumb coverage is limited. |
@@ -74,7 +75,7 @@ database was queried and no production data was changed.
 | 6 | Unified recommendations | **PARTIAL** | `GET /info/api/user/recommendations` returns people, stories, places, and events using shared scoring helpers and user-specific signals. The separate discovery endpoint reimplements parts of the scoring and filtering; it has different privacy behavior and inconsistent filter semantics. Both endpoints use private/no-store responses, which is appropriate for personalized data. |
 | 7 | Smart filtering | **PARTIAL** | Search supports text, category, location, sort, saved/followed, event date, and free-event filters. Discovery caps source queries at 300 rows, ignores query errors in several reads, and returns unpaged type arrays; the UI does not send its page parameter and does not render the paged `combined` result. Some sort/filter options are not meaningful for every content type. |
 | 8 | Editable user interests | **IMPLEMENTED** | Registration and profile editing expose multiple interests. The session-scoped interests API validates, normalizes, and upserts only the signed-in user's preferences; focused unit tests exist. Re-fetch recommendations after a successful save; no shared cache should be introduced for this personalized data. |
-| 9 | UI design improvements | **PARTIAL / ONGOING** | Existing global responsive styles and the prior nine-width smoke coverage provide a baseline. Protected user/admin pages, interactive forms/modals, dark mode, and role-specific navigation are not covered by the current Playwright suite at the requested widths. Preserve the existing design system and expand targeted coverage rather than duplicate pages. |
+| 9 | UI design improvements | **PARTIAL / COVERAGE EXPANDED** | The smoke suite now checks guest redirects from protected user/staff routes, visitor mobile navigation and login controls, and supports a nine-width authenticated user/moderator/Tourism Officer/administrator matrix using locally supplied Playwright storage-state files. No authenticated states are configured in this workspace, so protected-page layout checks remain unrun; dark-mode interactions are still uncovered. Preserve the existing design system and expand targeted coverage rather than duplicate pages. |
 | 10 | Post and comment approval | **PARTIAL; policy change required** | Blogs, forum topics, events, and queued community posts have approval workflows. Comments and replies currently publish immediately: migration 117 explicitly changed that policy, and the APIs set `active`/`approved`. `docs/rbac.md` still claims comments/replies are held for moderation. The user's requested approval workflow is a deliberate change from current behavior; new submissions should be held without silently changing existing published records. |
 | 11 | Likes filtering | **PARTIAL / NOT IMPLEMENTED for general content** | Reactions are upserted with a unique user/content key and counts are available. A reaction-details dialog lists users who reacted to comments, but has no search/filter controls and does not cover likes on posts, blogs, events, or places. The reactions API has write methods only, not a paginated, privacy-aware liker-list endpoint. |
 | 12 | Post publication workflow | **PARTIAL; high priority** | Blog and event submissions, forum-topic review, and moderator approve/reject actions exist. The moderation API can process pending `info_user_posts`, but a creation route for standalone community posts was not found; the dashboard composer navigates to the blog/forum/event composer. Separately, `PATCH /info/api/posts/[id]` permits an owner to publish or edit a post without an approval transition. |
@@ -154,9 +155,9 @@ database was queried and no production data was changed.
   using the existing query-aware route helper and current search parameters.
 - Rating code and schema are in
   [`RatingsReviews.js`](<../src/app/(subsystems)/info/components/user/RatingsReviews.js>),
-  `src/lib/ratings.mjs`, and migrations 068/119–121. Align the modal's
-  “Rating optional” label with required-field validation and the nullable
-  database schema.
+  `src/lib/ratings.mjs`, and migrations 068/119–121/153. The UI and validation
+  now allow either a rating or written review; apply migration 153 after
+  reconciling database migration history.
 - Existing comment reactor display is in
   [`Comments.js`](<../src/app/(subsystems)/info/components/user/Comments.js>).
   General content likes need a paginated list API and user search/reaction
@@ -216,7 +217,8 @@ database was queried and no production data was changed.
 
 ### 4. Ratings and likes — requirements 1 and 11
 
-1. Decide and align whether rating-only submissions are allowed.
+1. Allow rating-only and review-only submissions, reject empty submissions,
+   and apply migration 153 after reconciling database migration history.
 2. Add a server-authorized, privacy-aware, paginated liker/reaction list with
    filter/search controls for supported content types.
 3. Test rating update/duplicate behavior and reaction list visibility without
@@ -228,9 +230,10 @@ database was queried and no production data was changed.
    routes/breadcrumbs.
 2. Make notification unread state discoverable on mobile without removing the
    drawer link.
-3. Extend the existing responsive smoke test to authenticated user and staff
-   routes, forms, modals, mobile navigation, and dark mode at the nine requested
-   widths.
+3. Use the existing responsive smoke test's optional local role storage states
+   to validate authenticated user and staff routes at the nine requested
+   widths; continue adding focused form, modal, mobile navigation, and dark-mode
+   interaction checks as authenticated test sessions become available.
 
 ### 6. Suspension workflow regression — requirement 14
 
@@ -248,7 +251,12 @@ database was queried and no production data was changed.
   recommendation tests, moderation workflow/security tests, and suspension
   workflow tests.
 - Build real Playwright specs around seeded staging users with distinct roles;
-  do not use placeholder assertions or production data.
+  do not use placeholder assertions or production data. Supply storage-state
+  files only from local staging/test accounts, keep them outside the repository,
+  and configure `PLAYWRIGHT_USER_STORAGE_STATE`,
+  `PLAYWRIGHT_MODERATOR_STORAGE_STATE`,
+  `PLAYWRIGHT_TOURISM_OFFICER_STORAGE_STATE`, or
+  `PLAYWRIGHT_ADMIN_STORAGE_STATE` to run the corresponding responsive routes.
 - Cover guest write denial, successful and rejected moderation, notification
   unread counts, search/filter reset and pagination, rating updates, interest
   persistence, suspension decisions/restoration, and role-based page/API

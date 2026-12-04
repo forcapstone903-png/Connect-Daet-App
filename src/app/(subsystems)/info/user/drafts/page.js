@@ -51,7 +51,7 @@ export default function UserDraftsPage() {
           backLabel="Community stories"
         >
           <span className="usr-section-counter">{drafts.length} draft{drafts.length === 1 ? '' : 's'}</span>
-          <Link href="/info/user/blog-submissions" className="usr-section-secondary">My blog posts</Link>
+          <Link href="/info/user/blog-submissions" className="usr-section-secondary">My contents</Link>
           <Link href="/info/user/blogs/new" className="usr-section-primary"><Plus className="h-4 w-4" />New post</Link>
         </UserSectionHeader>
 

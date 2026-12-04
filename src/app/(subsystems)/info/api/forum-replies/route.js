@@ -242,36 +242,39 @@ export async function POST(request) {
         console.error('Forum reply mention update failed:', mentionUpdateError)
       }
 
-      const verifiedMentionRows = verifiedMentionData.map((mention) => ({
-        mentioned_user_id: mention.mentioned_user_id,
-        mentioned_by_user_id: session.user_id,
-        content_type: 'comment',
-        content_id: reply.id,
-        mention_text: mention.display_name,
-      }))
-      const { error: mentionsError } = await adminSupabase.from('mentions').upsert(verifiedMentionRows, {
-        onConflict: 'mentioned_user_id,content_type,content_id,mentioned_by_user_id',
-        ignoreDuplicates: true,
-      })
-      if (mentionsError) console.error('Forum reply mentions failed:', mentionsError)
+      if (!['hidden', 'rejected'].includes(reply.status)) {
+        const verifiedMentionRows = verifiedMentionData.map((mention) => ({
+          mentioned_user_id: mention.mentioned_user_id,
+          mentioned_by_user_id: session.user_id,
+          content_type: 'comment',
+          content_id: reply.id,
+          mention_text: mention.display_name,
+        }))
+        const { error: mentionsError } = await adminSupabase.from('mentions').upsert(verifiedMentionRows, {
+          onConflict: 'mentioned_user_id,content_type,content_id,mentioned_by_user_id',
+          ignoreDuplicates: true,
+        })
+        if (mentionsError) console.error('Forum reply mentions failed:', mentionsError)
+      }
     }
 
+    const profanityHeld = ['hidden', 'rejected'].includes(reply.status)
     const recipients = new Map()
-    if (thread.created_by && thread.created_by !== session.user_id) {
+    if (!profanityHeld && thread.created_by && thread.created_by !== session.user_id) {
       recipients.set(thread.created_by, {
         title: 'New forum reply',
         message: 'Someone replied to your discussion.',
         type: 'forum_reply',
       })
     }
-    if (parentReplyUserId && parentReplyUserId !== session.user_id) {
+    if (!profanityHeld && parentReplyUserId && parentReplyUserId !== session.user_id) {
       recipients.set(parentReplyUserId, {
         title: 'New forum reply',
         message: 'Someone replied to your forum reply.',
         type: 'forum_reply',
       })
     }
-    for (const mention of verifiedMentionData) {
+    for (const mention of profanityHeld ? [] : verifiedMentionData) {
       recipients.set(mention.mentioned_user_id, {
         title: 'You were mentioned',
         message: `${reply.info_users?.full_name || 'Someone'} mentioned you in a forum reply.`,
@@ -286,7 +289,14 @@ export async function POST(request) {
       actor_id: session.user_id,
     })), 'Forum reply')
 
-    return NextResponse.json({ success: true, reply })
+    return NextResponse.json({
+      success: true,
+      reply,
+      pendingApproval: profanityHeld,
+      message: profanityHeld
+        ? 'Your reply was automatically hidden and sent to moderators for review because it matched a configured profanity filter.'
+        : undefined,
+    })
   } catch (error) {
     console.error('Forum reply route error:', error)
     return NextResponse.json({ success: false, message: publicErrorMessage(error, 'Unable to post the reply.') }, { status: 500 })

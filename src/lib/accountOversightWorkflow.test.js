@@ -25,23 +25,43 @@ test('Account Oversight is available to staff roles with role-specific action li
   assert.match(route, /authorizeAdminApi\(request\)/)
   assert.match(route, /role === 'tourism_officer'/)
   assert.match(route, /role === 'moderator' && action !== 'set_status'/)
-  assert.match(route, /role === 'moderator' && !\['suspended', 'banned'\]\.includes\(requestedStatus\)/)
+  assert.match(route, /role === 'moderator' && requestedStatus !== 'active'/)
   assert.match(route, /role !== 'admin'/)
   assert.match(route, /Only System Administrators can access escalated case details/)
   assert.match(route, /admin_account_oversight_action/)
-  assert.match(page, /statusOptions=\{role === 'moderator' \? \['suspended', 'banned'\]/)
+  assert.match(route, /profile_image_url:\s*row\.profile_image_url/)
+  assert.match(page, /<AdminAvatar[\s\S]{0,250}profile_image_url: account\.profile_image_url/)
+  assert.match(page, /role === 'moderator' && account\.status !== 'suspended'/)
+  assert.match(page, /statusOptions=\{role === 'moderator'[\s\S]*?\['active', 'suspended'\]/)
+  assert.match(page, /targetStatus === 'active'[\s\S]*?account\.status === 'suspended'/)
   assert.match(page, /Review suspension case/)
 })
 
-test('Moderator navigation is task-oriented and exposes Account Oversight', () => {
+test('Moderator navigation removes Community Posts and preserves Account Oversight', () => {
   const sidebar = read('src', 'app', '(subsystems)', 'info', 'components', 'AdminSidebar.js')
+  const moderatorNavigationIndex = sidebar.indexOf('const moderatorNavigationSections')
+  const adminNavigation = sidebar.slice(0, moderatorNavigationIndex)
+  const moderatorNavigation = sidebar.slice(moderatorNavigationIndex)
 
   assert.match(sidebar, /const moderatorNavigationSections/)
-  assert.match(sidebar, /label: 'Work Queue'/)
-  assert.match(sidebar, /label: 'Account Oversight'/)
-  assert.match(sidebar, /label: 'Suspension Appeals'/)
-  assert.match(sidebar, /label: 'Community Posts'/)
-  assert.match(sidebar, /label: 'Inquiries'/)
+  assert.doesNotMatch(adminNavigation, /label: 'Post Moderation'/)
+  for (const section of ['Overview', 'Moderation', 'Community', 'Accounts', 'Communication', 'Personal']) {
+    assert.match(moderatorNavigation, new RegExp(`label: '${section}'`))
+  }
+  for (const destination of ['Pending Blogs', 'Reports & Restrictions', 'Inquiries', 'Forum', 'Announcements', 'Community Guidelines', 'Dashboard Spotlight', 'Users', 'Account Oversight', 'Staff Chat', 'Notifications', 'My Account']) {
+    assert.match(moderatorNavigation, new RegExp(`label: '${destination}'`))
+  }
+  assert.doesNotMatch(moderatorNavigation, /label: 'Community Posts'/)
+  assert.doesNotMatch(moderatorNavigation, /label: 'Forum Submissions'/)
+  assert.doesNotMatch(moderatorNavigation, /label: 'Account Suspension Reviews'/)
+  assert.doesNotMatch(moderatorNavigation, /label: 'Notification Inbox'/)
+  assert.doesNotMatch(moderatorNavigation, /label: 'Post Notifications'/)
+
+  const legacyRoute = read('src', 'app', '(subsystems)', 'info', 'admin', '(moderator)', 'post-moderation', 'page.js')
+  assert.match(legacyRoute, /redirect\('\/info\/admin\/moderation'\)/)
+
+  const dashboard = read('src', 'app', '(subsystems)', 'info', 'admin', '(moderator)', 'moderator-dashboard', 'page.js')
+  assert.doesNotMatch(dashboard, /Community posts|Flagged posts|\/info\/admin\/post-moderation/)
 })
 
 test('Permanent bans, exceptional suspensions, lifting, and reversal are audited admin transactions', () => {
@@ -90,7 +110,7 @@ test('Account status dropdown routes supported changes through audited actions i
   assert.match(statusControl, /id=\{`account-status-\$\{account\.id\}`\}/)
   assert.match(statusControl, /Full access to permitted user features/)
   assert.match(statusControl, /Limited access while the account is awaiting verification or approval/)
-  assert.match(statusControl, /Temporarily restricted from accessing community features/)
+  assert.match(statusControl, /View-only until the suspension expires or is lifted/)
   assert.match(statusControl, /Permanently prohibited from using the account/)
   assert.match(statusControl, /handleStatusChange/)
   assert.match(statusControl, /onContinue\(account, nextStatus\)/)
@@ -105,11 +125,45 @@ test('Account status dropdown routes supported changes through audited actions i
   assert.match(usersPage, /<AccountStatusSelect/)
   assert.match(usersPage, /requestedStatus=/)
   assert.match(api, /admin_account_oversight_action/)
+  assert.match(api, /role === 'moderator' && requestedStatus !== 'active'/)
+  assert.match(api, /moderators must submit an account investigation for tourism officer review/i)
+  assert.match(page, /role === 'moderator' && account\.status !== 'suspended'/)
   assert.doesNotMatch(api, /status:\s*body\.status/)
+})
+
+test('Owner-deactivated and deletion-requested accounts cannot enter moderation status actions', () => {
+  const page = read('src', 'app', '(subsystems)', 'info', 'admin', '(shared)', 'account-oversight', 'page.js')
+  const api = read('src', 'app', '(subsystems)', 'info', 'api', 'admin', 'account-oversight', 'route.js')
+
+  assert.match(api, /account_deactivated_at, deletion_requested_at/)
+  assert.match(api, /owner_deactivated: Boolean\(row\.account_deactivated_at\)/)
+  assert.match(api, /deletion_requested: Boolean\(row\.deletion_requested_at\)/)
+  assert.match(api, /has_active_suspension: restrictions\.some/)
+  assert.match(page, /account\.owner_deactivated \|\| account\.deletion_requested/)
+  assert.match(page, /account\.has_active_suspension && !account\.owner_deactivated/)
+  assert.match(page, /Deactivated by owner; account status actions are unavailable/)
+})
+
+test('individual trust account search uses private server-side pagination', () => {
+  const page = read('src', 'app', '(subsystems)', 'info', 'admin', '(moderator)', 'moderation', 'page.js')
+  const api = read('src', 'app', '(subsystems)', 'info', 'api', 'admin', 'verification', 'route.js')
+
+  assert.match(api, /select\('id, full_name, email, user_type, status, created_at', \{ count: 'exact' \}\)/)
+  assert.match(api, /\.or\(`full_name\.ilike\.\$\{pattern\},email\.ilike\.\$\{pattern\}`\)/)
+  assert.match(api, /if \(search\) query = query\.or/)
+  assert.match(api, /\.range\(\(pageNumber - 1\) \* pageSize, pageNumber \* pageSize - 1\)/)
+  assert.match(api, /pagination: \{ page: currentPage, pageSize, total, pageCount \}/)
+  assert.match(page, /cache: 'no-store'/)
+  assert.match(page, /Browse accounts or search by name or email/)
+  assert.match(page, /if \(section\.id === 'verification'\) \{[\s\S]*?searchTrustAccounts\('', 1\)/)
+  assert.match(page, /aria-label="Trust account search results pagination"/)
+  assert.match(page, /Showing \{\(trustPagination\.page - 1\) \* trustPagination\.pageSize \+ 1\}/)
+  assert.match(page, /searchTrustAccounts\(trustSearch, trustPage \+ 1\)/)
 })
 
 test('direct status changes use one audited transaction and unique user notifications', () => {
   const migration = read('supabase', 'migrations', '145_admin_account_status_workflow.sql')
+  const moderatorRestoreMigration = read('supabase', 'migrations', '157_moderator_restore_suspended_accounts.sql')
   const api = read('src', 'app', '(subsystems)', 'info', 'api', 'admin', 'account-oversight', 'route.js')
   const emailHelper = read('src', 'lib', 'moderatorReviewEmail.js')
   const lifecycle = read('src', 'app', '(subsystems)', 'info', 'api', 'cron', 'moderation-lifecycle', 'route.js')
@@ -134,8 +188,36 @@ test('direct status changes use one audited transaction and unique user notifica
   assert.match(migration, /'account_review_pending'/)
   assert.match(migration, /'SUSPENSION_EXPIRED'/)
   assert.match(migration, /'ACCOUNT_RESTORED'/)
+  assert.match(moderatorRestoreMigration, /CREATE OR REPLACE FUNCTION public\.moderator_restore_suspended_account/)
+  assert.doesNotMatch(moderatorRestoreMigration, /pg_get_functiondef/)
+  assert.match(api, /role === 'moderator' && requestedStatus === 'active'\s*\?\s*'moderator_restore_suspended_account'/)
+  assert.match(moderatorRestoreMigration, /p_new_status IS DISTINCT FROM 'active'/)
+  assert.match(moderatorRestoreMigration, /v_target\.status <> 'suspended'/)
+  assert.match(moderatorRestoreMigration, /ban_type = 'permanent'/)
+  assert.match(moderatorRestoreMigration, /AND lifted_at IS NULL/)
+  assert.match(moderatorRestoreMigration, /Moderators can only restore suspended accounts without an unreversed permanent ban/)
   assert.match(emailHelper, /sendAccountReviewPendingEmail/)
   assert.match(lifecycle, /case 'account_review_pending'/)
+})
+
+test('permanent bans clear legacy active posting restrictions before the unique restriction insert', () => {
+  const migration = read('supabase', 'migrations', '156_clear_legacy_restrictions_for_permanent_bans.sql')
+  const approvalMigration = read('supabase', 'migrations', '160_admin_permanent_ban_legacy_cleanup_order.sql')
+  const api = read('src', 'app', '(subsystems)', 'info', 'api', 'admin', 'account-oversight', 'route.js')
+
+  assert.match(migration, /BEFORE INSERT ON public\.admin_user_bans/)
+  assert.match(migration, /IF NEW\.ban_type <> 'permanent' THEN/)
+  assert.match(migration, /ban_type IN \('posting', 'suspension'\)/)
+  assert.match(migration, /AND lifted_at IS NULL/)
+  assert.match(migration, /lift_reason = 'Superseded by an administrator permanent ban'/)
+  assert.match(api, /action === 'approve_permanent_ban'\s*\?\s*'admin_approve_permanent_ban_with_legacy_cleanup'/)
+  assert.match(approvalMigration, /WHERE id = p_investigation_id\s+FOR UPDATE/)
+  assert.match(approvalMigration, /ban_type IN \('posting', 'suspension'\)\s+AND lifted_at IS NULL/)
+  assert.ok(
+    approvalMigration.indexOf('UPDATE public.admin_user_bans')
+      < approvalMigration.indexOf('public.admin_account_oversight_action('),
+    'legacy restrictions must be cleared before the existing approval RPC checks them'
+  )
 })
 
 test('suspension months use fixed 30-day units and reject invalid totals', () => {

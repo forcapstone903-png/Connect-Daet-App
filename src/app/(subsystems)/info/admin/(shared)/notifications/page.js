@@ -11,6 +11,7 @@ import {
 import AdminTabRedirect from '@/app/(subsystems)/info/components/AdminTabRedirect'
 import useAdminMetrics from '@/lib/adminMetrics'
 import { supabase } from '@/lib/supabase'
+import { getEffectiveAnnouncementStatus } from '@/lib/announcementLifecycle.mjs'
 
 const NOTIFICATION_TABS = {
   send: '/info/admin/notifications/send',
@@ -38,7 +39,7 @@ const NOTIFICATION_DESTINATIONS = [
 const loadAnnouncementMetrics = async () => {
   const { data, error } = await supabase
     .from('info_announcements')
-    .select('id, status, view_count')
+    .select('id, status, view_count, expires_at')
 
   if (error) throw error
 
@@ -47,7 +48,7 @@ const loadAnnouncementMetrics = async () => {
 
   return {
     total: rows.length,
-    published: countStatus('published'),
+    published: rows.filter((row) => getEffectiveAnnouncementStatus(row) === 'published').length,
     drafts: countStatus('draft'),
     views: rows.reduce((sum, row) => sum + Number(row.view_count || 0), 0),
   }

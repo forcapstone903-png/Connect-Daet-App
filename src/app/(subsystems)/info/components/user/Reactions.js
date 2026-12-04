@@ -5,6 +5,7 @@ import { Heart, ThumbsDown, ThumbsUp } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { trackUserActivity } from '@/lib/trackActivity'
 import { isValidUuid } from '@/lib/uuid'
+import ReactionListButton from './ReactionListButton'
 
 const REACTION_TYPES = [
   { type: 'like', label: 'Like', color: 'text-sky-600', bg: 'bg-sky-50', emoji: '👍' },
@@ -15,7 +16,7 @@ const REACTION_TYPES = [
   { type: 'angry', label: 'Angry', color: 'text-red-600', bg: 'bg-red-50', emoji: '😡' },
 ]
 
-export default function Reactions({ contentType, contentId, userId, onReact, onCountClick, onRequireAuth, compact = false, label, contentTitle = '', fullWidth = false, breakdown = false, heartOnly = false, compactFeed = false, voteControls = false, eventComment = false }) {
+export default function Reactions({ contentType, contentId, userId, onReact, onCountClick, onRequireAuth, compact = false, label, contentTitle = '', fullWidth = false, breakdown = false, heartOnly = false, compactFeed = false, voteControls = false, eventComment = false, simpleHeart = false }) {
   const [reactionCounts, setReactionCounts] = useState({})
   const [userReaction, setUserReaction] = useState(null)
   const [showPicker, setShowPicker] = useState(false)
@@ -179,10 +180,15 @@ export default function Reactions({ contentType, contentId, userId, onReact, onC
         throw new Error(payload.message || 'Unable to react to this content.')
       }
 
+      if (previousReaction === 'love' || reactionType === 'love') {
+        window.dispatchEvent(new CustomEvent('daet-heart-reactions-updated', {
+          detail: { contentType, contentId },
+        }))
+      }
       if (onReact) onReact(reactionType, nextReaction)
       window.dispatchEvent(new Event('daet-notifications-updated'))
       if (userId && nextReaction) {
-        trackUserActivity({
+        void trackUserActivity({
           userId,
           activityType: 'react_content',
           entityType: contentType,
@@ -194,6 +200,7 @@ export default function Reactions({ contentType, contentId, userId, onReact, onC
           },
         })
       }
+      window.dispatchEvent(new Event('daet-feed-refresh'))
     } catch (err) {
       setUserReaction(previousReaction)
       setReactionCounts(previousCounts)
@@ -219,30 +226,57 @@ export default function Reactions({ contentType, contentId, userId, onReact, onC
     }
     if (heartOnly || eventComment) {
       return (
-        <span className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-500" aria-label={`${displayedHeartCount} hearts`}>
-          <Heart className="h-4 w-4" aria-hidden="true" />
-          {displayedHeartCount}
-        </span>
+        <ReactionListButton
+          contentType={contentType}
+          contentId={contentId}
+          viewerId={userId}
+          count={displayedHeartCount}
+          heartOnly
+          label={label}
+          eventComment={eventComment}
+          onCountClick={onCountClick}
+        />
       )
     }
     if (breakdown) {
       return (
         <div className="flex items-center gap-1 text-xs text-slate-500" aria-label={`${totalCount} reactions`}>
-          {visibleReactionTypes.slice(0, 4).map((reaction) => (
-            <span key={reaction.type} className="inline-flex items-center gap-0.5">
-              <span aria-hidden="true">{reaction.emoji}</span>
-              {reactionCounts[reaction.type]}
-            </span>
-          ))}
-          {totalCount === 0 && <span>0 reactions</span>}
+          <div className="flex items-center gap-1">
+            {visibleReactionTypes.slice(0, 4).map((reaction) => (
+              <span key={reaction.type} className="inline-flex items-center gap-0.5">
+                <span aria-hidden="true">{reaction.emoji}</span>
+                {reactionCounts[reaction.type]}
+              </span>
+            ))}
+            {totalCount === 0 && <span>0 reactions</span>}
+          </div>
+          <ReactionListButton
+            contentType={contentType}
+            contentId={contentId}
+            viewerId={userId}
+            count={totalCount}
+            label={label}
+            onCountClick={onCountClick}
+          />
         </div>
       )
     }
     return (
-      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500" aria-label={`${totalCount} reactions`}>
-        <span aria-hidden="true">{primaryReactionMeta?.emoji || '👍'}</span>
-        {totalCount} {label || 'reactions'}
-      </span>
+      totalCount > 0 ? (
+        <ReactionListButton
+          contentType={contentType}
+          contentId={contentId}
+          viewerId={userId}
+          count={totalCount}
+          label={label}
+          onCountClick={onCountClick}
+        />
+      ) : (
+        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500" aria-label="0 reactions">
+          <span aria-hidden="true">{primaryReactionMeta?.emoji || '👍'}</span>
+          0 reactions
+        </span>
+      )
     )
   }
 
@@ -285,6 +319,25 @@ export default function Reactions({ contentType, contentId, userId, onReact, onC
     )
   }
 
+  if (simpleHeart) {
+    const active = userReaction === 'love'
+    return (
+      <button
+        type="button"
+        onClick={() => handleReact('love')}
+        disabled={loading}
+        aria-label={active ? 'Unlike' : 'Like'}
+        aria-pressed={active}
+        className={`inline-flex h-full w-full min-w-0 items-center justify-center gap-2 rounded-xl text-sm font-semibold transition disabled:opacity-50 ${
+          active ? 'text-rose-600' : 'text-slate-600 hover:bg-rose-50 hover:text-rose-600'
+        }`}
+      >
+        <Heart className={`h-4 w-4 ${active ? 'fill-current' : ''}`} aria-hidden="true" />
+        <span className="profile-action-label">Like</span>
+      </button>
+    )
+  }
+
   const togglePicker = () => {
     if (!userId) {
       if (onRequireAuth) onRequireAuth()
@@ -296,21 +349,29 @@ export default function Reactions({ contentType, contentId, userId, onReact, onC
 
   return (
     heartOnly || eventComment ? (
-      <div ref={pickerRef} className={`relative flex min-w-0 items-center ${compactFeed ? '' : 'w-full justify-center'}`}>
+      <div ref={pickerRef} className={`relative flex min-w-0 items-center gap-1 ${compactFeed ? '' : 'w-full justify-center'}`}>
         <button
           type="button"
           onClick={() => handleReact('love')}
           disabled={loading}
           aria-label={userReaction === 'love' ? `Unlike, ${displayedHeartCount} hearts` : `Like with heart, ${displayedHeartCount} hearts`}
           aria-pressed={userReaction === 'love'}
-          title={userReaction === 'love' ? 'Unlike' : 'Like with heart'}
-          className={`usr-press usr-lift event-comment-reaction-trigger inline-flex h-9 min-w-0 items-center justify-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-1 py-1.5 text-sm font-medium transition ${compactFeed ? 'medium-home-heart-button' : 'w-full'} ${
+          className={`usr-press usr-lift event-comment-reaction-trigger inline-flex h-9 min-w-0 items-center justify-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2 py-1.5 text-sm font-medium transition ${compactFeed ? 'medium-home-heart-button' : 'flex-1'} ${
             userReaction === 'love' ? 'text-rose-600' : 'text-slate-600 hover:text-rose-600'
           }`}
         >
           <Heart aria-hidden="true" className={`${compactFeed ? 'h-[20px] w-[20px]' : 'h-4 w-4'} ${userReaction === 'love' ? 'fill-current' : ''}`} />
-          <span key={displayedHeartCount} className="usr-count-pop">{displayedHeartCount}</span>
         </button>
+        <ReactionListButton
+          contentType={contentType}
+          contentId={contentId}
+          viewerId={userId}
+          count={displayedHeartCount}
+          heartOnly
+          label={label}
+          eventComment={eventComment}
+          onCountClick={onCountClick}
+        />
         {burstEmoji && <span aria-hidden="true" className="usr-emoji-burst">{burstEmoji}</span>}
       </div>
     ) : breakdown ? (
@@ -362,7 +423,7 @@ export default function Reactions({ contentType, contentId, userId, onReact, onC
     ) : (
     <div className="flex w-full min-w-0 items-center gap-2">
       {/* Primary reaction button */}
-      <div className={`relative ${onCountClick ? 'min-w-0 flex-1' : 'w-full'}`} ref={pickerRef}>
+      <div className="relative min-w-0 flex-1" ref={pickerRef}>
         <button
           type="button"
           onClick={togglePicker}
@@ -389,11 +450,6 @@ export default function Reactions({ contentType, contentId, userId, onReact, onC
             </>
           )}
 
-          {compact && label && !onCountClick ? (
-            <span className="font-bold">{totalCount} {label}</span>
-          ) : (
-            !onCountClick && totalCount > 0 && <span className="font-bold">{totalCount}</span>
-          )}
         </button>
 
         {burstEmoji && <span aria-hidden="true" className="usr-emoji-burst">{burstEmoji}</span>}
@@ -419,17 +475,15 @@ export default function Reactions({ contentType, contentId, userId, onReact, onC
         )}
       </div>
 
-      {onCountClick && (totalCount > 0 || eventComment) && (
-        <button
-          type="button"
-          onClick={onCountClick}
-          className={`inline-flex min-w-0 shrink items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1.5 text-[10px] font-semibold text-slate-600 transition hover:bg-slate-200 active:scale-[0.98] ${eventComment ? 'event-comment-reaction-count' : ''}`}
-          aria-label={`Show ${totalCount} ${label || 'reactions'}`}
-        >
-          {!eventComment && <span className="text-sm leading-none">{primaryReactionMeta?.emoji || '👍'}</span>}
-          <span>{eventComment ? totalCount : `${totalCount} ${totalCount === 1 ? 'reaction' : (label || 'reactions')}`}</span>
-        </button>
-      )}
+      <ReactionListButton
+        contentType={contentType}
+        contentId={contentId}
+        viewerId={userId}
+        count={totalCount}
+        label={label}
+        eventComment={eventComment}
+        onCountClick={onCountClick}
+      />
 
       {/* Compact count badges for each reaction type */}
       {!compact && Object.keys(reactionCounts).length > 0 && (

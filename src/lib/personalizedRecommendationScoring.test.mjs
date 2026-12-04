@@ -6,7 +6,9 @@ import {
   normalizedOverlap,
   normalizeDistance,
   normalizeRecency,
-  isEligiblePeopleSuggestion,
+  PEOPLE_RECOMMENDATION_LIMIT,
+  rankPeopleByFollowers,
+  selectPeopleForRefresh,
   scorePeople,
   scoreStory,
   scorePlace,
@@ -40,9 +42,25 @@ test('selected interests outweigh all other individual recommendation factors', 
   assert.equal(normalizedOverlap(['beach'], ['beach', 'food']), 100)
 })
 
-test('people suggestions require shared interests or at least ten followers', () => {
-  assert.equal(isEligiblePeopleSuggestion({ shares_interests: true, follower_count: 0 }), true)
-  assert.equal(isEligiblePeopleSuggestion({ shares_interests: false, follower_count: 9 }), false)
-  assert.equal(isEligiblePeopleSuggestion({ shares_interests: false, follower_count: 10 }), true)
-  assert.equal(isEligiblePeopleSuggestion({ shares_interests: false, follower_count: null }), false)
+test('refresh returns unshown people while alternatives exist, then falls back when exhausted', () => {
+  const people = [{ id: 'one' }, { id: 'two' }, { id: 'three' }]
+  assert.deepEqual(selectPeopleForRefresh(people, ['one'], 2), [{ id: 'two' }, { id: 'three' }])
+  assert.deepEqual(selectPeopleForRefresh(people, ['one', 'two', 'three'], 2), [{ id: 'one' }, { id: 'two' }])
+})
+
+test('people recommendations prioritize follower counts and stay within the four-card limit', () => {
+  const people = [
+    { id: 'newer', follower_count: 2, recommendationScore: 90 },
+    { id: 'popular', follower_count: 25, recommendationScore: 20 },
+    { id: 'middle', follower_count: 11, recommendationScore: 60 },
+    { id: 'fourth', follower_count: 8, recommendationScore: 40 },
+    { id: 'fifth', follower_count: 4, recommendationScore: 100 },
+  ]
+  const ranked = rankPeopleByFollowers(people)
+  assert.deepEqual(ranked.slice(0, PEOPLE_RECOMMENDATION_LIMIT).map(({ id }) => id), [
+    'popular',
+    'middle',
+    'fourth',
+    'fifth',
+  ])
 })

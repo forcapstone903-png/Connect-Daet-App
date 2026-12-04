@@ -47,11 +47,17 @@ export function normalizePopularity(value, maxValue) {
   return clamp100((amount / maximum) * 100)
 }
 
-export const MIN_POPULAR_SUGGESTION_FOLLOWERS = 10
+export const PEOPLE_RECOMMENDATION_LIMIT = 4
 
-export function isEligiblePeopleSuggestion(person) {
-  return person?.shares_interests === true
-    || Number(person?.follower_count) >= MIN_POPULAR_SUGGESTION_FOLLOWERS
+export function rankPeopleByFollowers(people) {
+  return [...people].sort((left, right) => Number(right.follower_count || 0) - Number(left.follower_count || 0)
+    || Number(right.recommendationScore || 0) - Number(left.recommendationScore || 0))
+}
+
+export function selectPeopleForRefresh(people, excludedIds = [], limit = PEOPLE_RECOMMENDATION_LIMIT) {
+  const excluded = new Set(excludedIds)
+  const unseenPeople = people.filter((person) => !excluded.has(person.id))
+  return (unseenPeople.length ? unseenPeople : people).slice(0, limit)
 }
 
 export function scorePeople({ interests = 0, mutual = 0, activity = 0, popularity = 0 }) {

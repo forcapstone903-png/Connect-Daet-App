@@ -49,7 +49,7 @@ the role clears them.
 | `content.notify` | ✓ | ✓ | ✓ | Notify followers when content is published |
 | `tourism.manage` | ✓ | ✓ | | Tourist spots, events, event approvals |
 | `alerts.broadcast` | ✓ | ✓ | | Alerts, Notifications → Send |
-| `announcements.manage` | ✓ | | ✓ | Official announcements |
+| `announcements.manage` | ✓ | ✓ | ✓ | Official announcements and their archive |
 | `feedback.manage` | ✓ | ✓ | | Feedback / inquiries |
 | `analytics.view` | ✓ | ✓ | | Analytics, engagement |
 | `moderation.manage` | ✓ | ✓ | ✓ | Reported content, blog moderation, account oversight (read); Moderators may suspend or ban community accounts |
@@ -123,6 +123,7 @@ erDiagram
 Community submissions follow pre-moderation: user blogs, forum topics and replies,
 community posts, and comments are held as pending until a moderator approves
 them. Moderators and administrators can still publish official announcements.
+Tourism Officers can also publish and archive official announcements.
 
 The profanity filter is a separate post-moderation check. It accepts words or
 phrases (up to 250 entries and 10,000 characters total); spaces separate phrase

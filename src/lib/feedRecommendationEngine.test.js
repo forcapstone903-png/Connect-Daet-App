@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { buildRecommendationProfile, rankFeedItems, createColdStartProfile, isUpcomingEvent } = require('./feedRecommendationEngine')
+const { buildRecommendationProfile, getPopularityScore, rankFeedItems, sortFeedItems, createColdStartProfile, isUpcomingEvent } = require('./feedRecommendationEngine')
 
 test('user with beach interest ranks beach content above other categories', () => {
   const profile = {
@@ -96,6 +96,7 @@ test('engagement with user posts boosts compatible post content', () => {
   const profile = buildRecommendationProfile({
     reactions: [{ content_type: 'user_post', content_id: 'post-1' }],
   })
+
   const publishedAt = '2026-02-20T05:00:00.000Z'
   const ranked = rankFeedItems({
     items: [
@@ -107,6 +108,50 @@ test('engagement with user posts boosts compatible post content', () => {
   })
 
   assert.equal(ranked[0].id, 'post-1')
+})
+
+test('one reaction is counted once across the activity log and current reaction row', () => {
+  const interaction = { entity_type: 'blog', entity_id: 'story-1' }
+  const reaction = { content_type: 'blog', content_id: 'story-1' }
+  const saved = { item_type: 'blog', item_id: 'story-1' }
+  const withDuplicateSignals = buildRecommendationProfile({
+    activities: [
+      { ...interaction, activity_type: 'react_content' },
+      { ...interaction, activity_type: 'react_content' },
+      { ...interaction, activity_type: 'save_content' },
+      { ...interaction, activity_type: 'save_content' },
+      { ...interaction, activity_type: 'share_content' },
+      { ...interaction, activity_type: 'share_content' },
+    ],
+    reactions: [reaction],
+    favorites: [saved],
+  })
+  const oneOfEach = buildRecommendationProfile({
+    activities: [{ ...interaction, activity_type: 'share_content' }],
+    reactions: [reaction],
+    favorites: [saved],
+  })
+
+  assert.deepEqual(withDuplicateSignals, oneOfEach)
+})
+
+test('popularity uses distinct engagement signals without double-counting reaction aliases', () => {
+  const base = { likes: 10, reaction_count: 10, comments_count: 2 }
+  assert.equal(getPopularityScore(base), getPopularityScore({ likes: 10, comments_count: 2 }))
+  assert.ok(getPopularityScore({ ...base, shares_count: 2, saves_count: 3 }) > getPopularityScore(base))
+})
+
+test('smart feed sorting supports popularity, discussion, newest, and preserves recommended order', () => {
+  const items = [
+    { id: 'newest', published_at: '2026-12-03T00:00:00Z', likes: 1 },
+    { id: 'popular', published_at: '2026-12-01T00:00:00Z', likes: 100 },
+    { id: 'discussed', published_at: '2026-12-02T00:00:00Z', comments_count: 20 },
+  ]
+
+  assert.deepEqual(sortFeedItems(items, 'recommended').map((item) => item.id), ['newest', 'popular', 'discussed'])
+  assert.equal(sortFeedItems(items, 'popular')[0].id, 'popular')
+  assert.equal(sortFeedItems(items, 'discussed')[0].id, 'discussed')
+  assert.equal(sortFeedItems(items, 'newest')[0].id, 'newest')
 })
 
 test('only current or future published events qualify for upcoming recommendations', () => {

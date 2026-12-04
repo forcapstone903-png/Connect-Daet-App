@@ -38,6 +38,67 @@ test('matches query-specific items and prefers them over a general route', () =>
   )
 })
 
+test('highlights the blog directory sidebar item only on the blogs filter', () => {
+  const items = [
+    { href: '/info/user/forums' },
+    { href: '/info/user/search?type=blogs' },
+  ]
+
+  assert.equal(
+    getActiveNavigationHref('/info/user/search', items, new URLSearchParams('type=blogs')),
+    '/info/user/search?type=blogs',
+  )
+  assert.equal(
+    getActiveNavigationHref('/info/user/search', items, new URLSearchParams('type=events')),
+    null,
+  )
+})
+
+test('reads query params from URL-shaped paths and ignores fragments', () => {
+  const item = { href: '/info/visitor/search?type=blogs#stories' }
+
+  assert.equal(
+    getActiveNavigationHref('/info/visitor/search?type=blogs#top', [item]),
+    item.href,
+  )
+  assert.equal(
+    getActiveNavigationHref('/info/visitor/search?type=events#top', [item]),
+    null,
+  )
+  assert.equal(
+    getActiveNavigationHref(
+      '/info/visitor/search?type=blogs',
+      [item],
+      new URLSearchParams('type=events'),
+    ),
+    null,
+  )
+})
+
+test('does not highlight visitor blogs on other search routes', () => {
+  const blogs = {
+    href: '/info/visitor/search?type=blogs',
+    matchPaths: ['/info/visitor/search', '/info/visitor/blog'],
+  }
+
+  assert.equal(
+    getActiveNavigationHref('/info/visitor/search', [blogs], new URLSearchParams('type=blogs')),
+    blogs.href,
+  )
+  assert.equal(
+    getActiveNavigationHref('/info/visitor/search', [blogs], new URLSearchParams('type=events')),
+    null,
+  )
+  assert.equal(
+    getActiveNavigationHref('/info/visitor/search', [blogs], new URLSearchParams('q=beach')),
+    null,
+  )
+  assert.equal(
+    getActiveNavigationHref('/info/visitor/blog/story-id', [blogs]),
+    blogs.href,
+  )
+})
+
 test('honors exact query matching and default query values', () => {
   const item = { href: '/info/admin/settings/general', exact: true }
   const defaultedItem = {

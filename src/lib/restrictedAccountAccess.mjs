@@ -1,12 +1,7 @@
 const SUSPENDED_API_METHODS = new Map([
   ['/info/api/account/status', new Set(['GET'])],
-  ['/info/api/blog-comments', new Set(['GET', 'POST'])],
-  ['/info/api/comments', new Set(['POST', 'DELETE'])],
-  ['/info/api/comments/reactions', new Set(['POST', 'DELETE'])],
-  ['/info/api/forum-replies', new Set(['POST', 'PATCH', 'DELETE'])],
   ['/info/api/logout', new Set(['POST'])],
   ['/info/api/notifications', new Set(['GET'])],
-  ['/info/api/reactions', new Set(['POST', 'DELETE'])],
   ['/info/api/user/feed', new Set(['GET'])],
   ['/info/api/user/moderation-appeals', new Set(['GET', 'POST'])],
   ['/info/api/user/moderation-details', new Set(['GET'])],

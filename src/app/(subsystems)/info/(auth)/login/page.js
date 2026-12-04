@@ -296,7 +296,7 @@ function LoginContent() {
               </div>
 
               {message && (
-                <div suppressHydrationWarning className="mb-4 rounded-xl border border-blue-100 bg-white/80 px-3 py-2.5 text-sm text-blue-800 shadow-sm">
+                <div suppressHydrationWarning className="auth-message mb-4 rounded-xl border border-blue-100 bg-white/80 px-3 py-2.5 text-sm text-blue-800 shadow-sm">
                   <div className="flex items-start gap-2">
                     <ShieldCheck className="mt-0.5 h-4 w-4 flex-shrink-0" />
                     <span suppressHydrationWarning>{message}</span>
@@ -367,12 +367,12 @@ function LoginContent() {
               )}
 
               {verificationSent && !message && (
-                <div role="status" className="mb-4 rounded-xl border border-blue-100 bg-white/80 px-3 py-2.5 text-sm text-blue-800 shadow-sm">
+                <div role="status" className="auth-message mb-4 rounded-xl border border-blue-100 bg-white/80 px-3 py-2.5 text-sm text-blue-800 shadow-sm">
                   A new verification email has been sent.
                 </div>
               )}
 
-              {!accountNotice && <div className="mb-5 rounded-xl border border-blue-100 bg-blue-50/80 px-4 py-3 text-sm leading-5 text-blue-900">
+              {!accountNotice && <div className="auth-verification-note mb-5 rounded-xl border border-blue-100 bg-blue-50/80 px-4 py-3 text-sm leading-5 text-blue-900">
                 <div className="flex items-start gap-2">
                   <ShieldCheck className="mt-0.5 h-4 w-4 flex-shrink-0 text-blue-600" />
                   <span>For security, your account must be verified before you can sign in.</span>

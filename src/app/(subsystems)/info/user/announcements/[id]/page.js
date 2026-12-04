@@ -3,13 +3,14 @@
 import { useCallback, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter, useParams } from 'next/navigation'
-import { ArrowLeft, Bookmark, MessageCircle, ShieldAlert, X, Zap } from 'lucide-react'
+import { ArrowLeft, Bookmark, CalendarDays, CloudSun, MessageCircle, ShieldAlert, TriangleAlert, X, Zap } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { getAuthCookieFromDocument } from '@/lib/authCookies'
 import { useRealtimeRefresh } from '@/lib/useRealtimeRefresh'
 import Reactions from '@/app/(subsystems)/info/components/user/Reactions'
 import ShareRepost from '@/app/(subsystems)/info/components/user/ShareRepost'
 import Comments from '@/app/(subsystems)/info/components/user/Comments'
+import { getEffectiveAnnouncementStatus } from '@/lib/announcementLifecycle.mjs'
 
 function formatDate(value) {
   if (!value) return 'Recently'
@@ -38,7 +39,7 @@ export default function AnnouncementDetailPage() {
       .select('*')
       .eq('id', announcementId)
       .eq('status', 'published')
-      .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`)
+      .gt('expires_at', new Date().toISOString())
       .maybeSingle()
 
     if (queryError) throw queryError
@@ -57,6 +58,20 @@ export default function AnnouncementDetailPage() {
   useEffect(() => {
     setRefreshCallback(loadAnnouncement)
   }, [loadAnnouncement, setRefreshCallback])
+
+  useEffect(() => {
+    if (!announcement) return undefined
+
+    const expiresAt = Date.parse(announcement.expires_at || '')
+    const timer = window.setTimeout(() => {
+      if (getEffectiveAnnouncementStatus(announcement) !== 'published') {
+        setAnnouncement(null)
+        setError('This announcement has expired.')
+      }
+    }, Math.max(expiresAt - Date.now() + 1, 0))
+
+    return () => window.clearTimeout(timer)
+  }, [announcement])
 
   useEffect(() => {
     let active = true
@@ -160,18 +175,18 @@ export default function AnnouncementDetailPage() {
   if (authChecking || loading) {
     return (
       <main className="announcement-detail-view min-h-[100dvh] px-4 py-8 lg:min-h-[calc(100dvh-64px)]" role="status" aria-label="Loading announcement">
-        <div className="mx-auto max-w-4xl animate-pulse">
-          <div className="h-4 w-36 rounded-full bg-slate-700/70" />
-          <div className="mt-8 rounded-3xl bg-gradient-to-br from-slate-700 to-slate-900 p-6 sm:p-10">
-            <div className="h-5 w-28 rounded-full bg-white/20" />
-            <div className="mt-5 h-9 w-4/5 rounded-lg bg-white/20 sm:h-12" />
-            <div className="mt-4 h-4 w-2/3 rounded-full bg-white/15" />
+        <div className="mx-auto max-w-5xl animate-pulse">
+          <div className="h-4 w-36 rounded-full bg-slate-300" />
+          <div className="mt-8 rounded-xl border border-slate-200 bg-white p-6 sm:p-10">
+            <div className="h-5 w-28 rounded-full bg-slate-200" />
+            <div className="mt-5 h-9 w-4/5 rounded-lg bg-slate-200 sm:h-12" />
+            <div className="mt-4 h-4 w-2/3 rounded-full bg-slate-100" />
           </div>
-          <div className="mt-6 space-y-3 rounded-2xl border border-white/10 bg-white/5 p-5 sm:p-8" aria-hidden="true">
-            <div className="h-4 w-full rounded-full bg-white/10" />
-            <div className="h-4 w-full rounded-full bg-white/10" />
-            <div className="h-4 w-4/5 rounded-full bg-white/10" />
-            <div className="mt-6 h-32 rounded-2xl bg-white/10" />
+          <div className="mt-6 space-y-3 rounded-xl border border-slate-200 bg-white p-5 sm:p-8" aria-hidden="true">
+            <div className="h-4 w-full rounded-full bg-slate-100" />
+            <div className="h-4 w-full rounded-full bg-slate-100" />
+            <div className="h-4 w-4/5 rounded-full bg-slate-100" />
+            <div className="mt-6 h-32 rounded-lg bg-slate-100" />
           </div>
         </div>
       </main>
@@ -182,9 +197,9 @@ export default function AnnouncementDetailPage() {
     return (
       <main className="announcement-detail-view flex min-h-[100dvh] items-center justify-center p-6 lg:min-h-[calc(100dvh-64px)]">
         <div className="max-w-md text-center">
-          <ShieldAlert className="mx-auto mb-3 h-8 w-8 text-sky-300" />
-          <p className="text-sm text-slate-200">{error || 'Announcement not found'}</p>
-          <Link href="/info/user/announcements" className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-sky-300 hover:text-white">
+          <ShieldAlert className="mx-auto mb-3 h-8 w-8 text-sky-700" />
+          <p className="text-sm text-slate-600">{error || 'Announcement not found'}</p>
+          <Link href="/info/user/announcements" className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-sky-700 hover:text-sky-900">
             <ArrowLeft className="h-4 w-4" />Back to Announcements
           </Link>
         </div>
@@ -197,10 +212,10 @@ export default function AnnouncementDetailPage() {
     type === 'urgent' ? 'critical' : type === 'important' ? 'warning' : 'info'
   )).toLowerCase()
   const severityStyles = severity === 'critical'
-    ? { badge: 'border-red-400 bg-red-500/15 text-red-200', hero: 'from-red-700 to-red-950' }
+    ? { badge: 'border-red-300 bg-red-500 text-white', hero: 'from-red-700 to-red-950' }
     : severity === 'warning'
-      ? { badge: 'border-yellow-400 bg-yellow-500/15 text-yellow-100', hero: 'from-yellow-600 to-amber-900' }
-      : { badge: 'border-blue-400 bg-blue-500/15 text-blue-200', hero: 'from-blue-700 to-slate-950' }
+      ? { badge: 'border-amber-300 bg-amber-300 text-slate-950', hero: 'from-yellow-600 to-amber-900' }
+      : { badge: 'border-blue-200 bg-blue-100 text-blue-950', hero: 'from-blue-700 to-slate-950' }
   const isWeather = type === 'weather'
   const signalNumber = announcement.title?.match(/(?:signal|no\.?)\s*(\d+)/i)?.[1]
   const originalPost = {
@@ -211,79 +226,78 @@ export default function AnnouncementDetailPage() {
   }
 
   return (
-    <main className="announcement-detail-view min-h-[100dvh] lg:min-h-[calc(100dvh-64px)]">
-      <div className="announcement-detail-frame mx-auto flex min-h-[100dvh] w-full max-w-[860px] flex-col overflow-hidden border-x border-slate-700/80 lg:min-h-[calc(100dvh-64px)]">
-        <header className="announcement-detail-header flex h-10 shrink-0 items-center gap-3 border-b border-slate-700/80 px-4">
+    <main className="announcement-detail-view min-h-[100dvh] pb-[calc(76px+env(safe-area-inset-bottom))] lg:min-h-[calc(100dvh-64px)] lg:pb-0">
+      <div className="announcement-detail-frame mx-auto flex min-h-[100dvh] w-[calc(100%-20px)] max-w-[1200px] flex-col overflow-hidden rounded-xl border border-slate-200 sm:w-[94%] lg:min-h-[calc(100dvh-64px)]">
+        <div className="announcement-detail-media relative">
+          {announcement.video_url ? (
+            <video
+              src={announcement.video_url}
+              controls
+              preload="metadata"
+              className="announcement-detail-hero block h-auto w-full bg-slate-950 object-contain"
+            />
+          ) : announcement.image_url ? (
+            <img
+              src={announcement.image_url}
+              alt={announcement.title}
+              className="announcement-detail-hero block h-auto w-full object-contain"
+            />
+          ) : (
+            <div className={`announcement-detail-hero flex min-h-[220px] w-full flex-col items-center justify-center bg-gradient-to-br text-center sm:min-h-[280px] ${severityStyles.hero} ${isWeather ? 'announcement-weather-hero' : ''}`}>
+              {isWeather && signalNumber ? (
+                <>
+                  <span className="text-7xl font-black leading-none text-white">{signalNumber}</span>
+                  <span className="mt-1 text-xs font-bold text-slate-950">Weather Signal, No. {signalNumber}</span>
+                </>
+              ) : (
+                <>
+                  <Zap className="h-10 w-10 text-white/90" />
+                  <span className="mt-2 text-xs font-bold uppercase tracking-[0.18em] text-white/90">{type} announcement</span>
+                </>
+              )}
+            </div>
+          )}
           <Link
             href="/info/user/announcements"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full text-slate-200 transition hover:bg-slate-800"
+            className="announcement-detail-back-link absolute left-3 top-3 z-10 inline-flex h-9 w-9 items-center justify-center rounded-full"
             aria-label="Back to announcements"
           >
             <ArrowLeft className="h-4 w-4" />
           </Link>
-          <h1 className="text-xs font-bold text-white">Announcements</h1>
-        </header>
+        </div>
 
-        {announcement.video_url ? (
-          <video
-            src={announcement.video_url}
-            controls
-            preload="metadata"
-            className="announcement-detail-hero h-[min(48vw,220px)] min-h-[150px] w-full bg-slate-950 object-cover"
-          />
-        ) : announcement.image_url ? (
-          <img
-            src={announcement.image_url}
-            alt={announcement.title}
-            className="announcement-detail-hero h-[min(48vw,220px)] min-h-[150px] w-full object-cover"
-          />
-        ) : (
-          <div className={`announcement-detail-hero flex h-[150px] w-full flex-col items-center justify-center bg-gradient-to-br text-center ${severityStyles.hero} ${isWeather ? 'announcement-weather-hero' : ''}`}>
-            {isWeather && signalNumber ? (
-              <>
-                <span className="text-7xl font-black leading-none text-white">{signalNumber}</span>
-                <span className="mt-1 text-xs font-bold text-slate-950">Weather Signal, No. {signalNumber}</span>
-              </>
-            ) : (
-              <>
-                <Zap className="h-10 w-10 text-white/90" />
-                <span className="mt-2 text-xs font-bold uppercase tracking-[0.18em] text-white/90">{type} announcement</span>
-              </>
-            )}
-          </div>
-        )}
-
-        <article className="min-h-0 flex-1 px-4 pb-8 pt-4 sm:px-6 sm:pt-5">
+        <article className="min-h-0 flex-1 px-4 pb-6 pt-4 sm:px-7 sm:pb-8 sm:pt-6">
           <div className="flex flex-wrap items-center gap-2.5">
-            <span className={`announcement-type-badge announcement-type-${type} border ${severityStyles.badge}`}>
-              <span aria-hidden="true">ⓘ</span>{type}
+            <span className={`announcement-type-badge announcement-type-${type}`}>
+              {isWeather ? <CloudSun className="h-3.5 w-3.5" aria-hidden="true" /> : <Zap className="h-3.5 w-3.5" aria-hidden="true" />}
+              {type}
             </span>
-            <span className={`rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wider ${severityStyles.badge}`}>
+            <span className={`announcement-severity-badge border ${severityStyles.badge}`}>
+              <TriangleAlert className="h-3.5 w-3.5" aria-hidden="true" />
               {severity}
             </span>
-            <time className="text-[11px] font-medium text-slate-400">
+            <time className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500">
+              <CalendarDays className="h-3.5 w-3.5" aria-hidden="true" />
               {formatDate(announcement.published_at || announcement.created_at)}
             </time>
           </div>
-          <h2 className="mt-3 text-xl font-extrabold leading-tight tracking-tight text-white sm:text-2xl">
+          <h2 className="mt-3 text-2xl font-extrabold leading-tight tracking-tight text-[#10254d] sm:text-[28px]">
             {announcement.title}
           </h2>
-          <p className="mt-3 whitespace-pre-line text-[13px] leading-[1.65] text-slate-200 sm:text-sm">
+          <p className="mt-2 whitespace-pre-line break-words text-sm leading-6 text-[#425a7a] sm:text-[15px]">
             {announcement.content}
           </p>
           {announcement.expires_at && (
-            <p className="mt-5 text-xs text-slate-400">Expires {formatDate(announcement.expires_at)}</p>
+            <p className="mt-5 text-xs text-slate-500">Expires {formatDate(announcement.expires_at)}</p>
           )}
         </article>
 
-        <div className="announcement-detail-actions sticky bottom-0 z-20 grid grid-cols-4 items-center border-t border-slate-700/80 px-3 py-2.5">
+        <div className="announcement-detail-actions grid grid-cols-2 items-center border-t border-slate-700/80 px-3 py-2.5 sm:grid-cols-4 lg:sticky lg:bottom-0">
           <Reactions
             contentType="announcement"
             contentId={announcement.id}
             userId={authorizedUserId}
-            compact
             heartOnly
-            compactFeed
             contentTitle={announcement.title}
           />
           <button
@@ -294,13 +308,13 @@ export default function AnnouncementDetailPage() {
           >
             <MessageCircle className="h-4 w-4" />
             <span>{commentCount}</span>
+            <span className="hidden sm:inline">Comments</span>
           </button>
           <ShareRepost
             contentType="announcement"
             contentId={announcement.id}
             userId={authorizedUserId}
             originalPost={originalPost}
-            compactFeed
             buttonClassName="announcement-detail-share"
           />
           <button
@@ -311,6 +325,7 @@ export default function AnnouncementDetailPage() {
             aria-pressed={isSaved}
           >
             <Bookmark className={`h-4 w-4 ${isSaved ? 'fill-current' : ''}`} />
+            <span className="hidden sm:inline">{isSaved ? 'Saved' : 'Save'}</span>
           </button>
         </div>
       </div>

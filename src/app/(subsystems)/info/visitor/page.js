@@ -174,8 +174,11 @@ export default function VisitorHomePage() {
 
       const [alertsRes, placesRes, eventsRes, storiesRes] = await Promise.all([
         fetch('/info/api/alerts', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-        supabase.from('info_tourist_spots').select('id, name, listing_type, category, location, barangay, rating, review_count, image_url, featured_image, gallery_images, featured')
-          .eq('status', 'active').order('featured', { ascending: false }).order('rating', { ascending: false }).limit(8),
+        supabase.from('info_tourist_spots').select('id, name, listing_type, category, location, barangay, rating, review_count, image_url, featured_image, gallery_images')
+          .eq('status', 'active')
+          .order('rating', { ascending: false, nullsFirst: false })
+          .order('review_count', { ascending: false })
+          .limit(8),
         supabase.from('info_events').select('id, title, description, location, venue, start_date, end_date, start_time, category, featured_image, is_free, current_attendees')
           .eq('status', 'published').eq('approval_status', 'approved')
           .or(`end_date.gte.${day},start_date.gte.${day}`)
@@ -572,17 +575,17 @@ export default function VisitorHomePage() {
                     </div>
 
                     {/* Live rating summary */}
-                    <div className="mt-2 flex items-center gap-1.5 text-xs font-bold text-white">
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs font-bold text-white" aria-label={`${item.rating ? `Rated ${item.rating} out of 5` : 'Not rated yet'}; ${item.reviewCount} ${item.reviewCount === 1 ? 'review' : 'reviews'}`}>
                       {item.rating ? (
-                        <>
+                        <span className="inline-flex items-center gap-1 rounded-full bg-black/35 px-2 py-1">
                           <Star className="h-3.5 w-3.5 shrink-0 fill-amber-400 text-amber-400" />
                           <span>{item.rating}</span>
-                        </>
+                        </span>
                       ) : (
-                        <span className="font-semibold text-slate-300">Not rated yet</span>
+                        <span className="rounded-full bg-black/35 px-2 py-1 font-semibold text-slate-300">Not rated</span>
                       )}
-                      <span className="text-[11px] font-normal text-slate-300">
-                        ({item.reviewCount.toLocaleString()} {item.reviewCount === 1 ? 'review' : 'reviews'})
+                      <span className="rounded-full bg-black/35 px-2 py-1 text-[11px] font-normal text-slate-200">
+                        {item.reviewCount.toLocaleString()} {item.reviewCount === 1 ? 'review' : 'reviews'}
                       </span>
                     </div>
                   </div>

@@ -1,21 +1,26 @@
 'use client'
 
 import { useEffect, useMemo, useState } from 'react'
+import Link from 'next/link'
 import {
   Award,
-  Briefcase,
+  BookOpenCheck,
+  ChevronRight,
   Crown,
   Gift,
+  History,
+  Info,
   Medal,
   Sparkles,
   Star,
   Trophy,
+  X,
   Zap,
 } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
 import { getStoredSession } from '@/lib/authCookies'
 import { notifyToast } from '@/lib/toast.mjs'
-import { getDailyStreak, getLevelFromPoints, getLevelProgress, getRewardBadges } from '@/lib/gamification'
+import { getDailyStreak, getLevelFromPoints, getLevelProgressDetails, getRewardBadges } from '@/lib/gamification'
 import { DEFAULT_REWARD_SETTINGS } from '@/lib/rewardSettings.mjs'
 import UserTopHeader from '@/app/(subsystems)/info/components/user/UserTopHeader'
 import UserSectionHeader from '@/app/(subsystems)/info/components/user/UserSectionHeader'
@@ -31,13 +36,6 @@ function readStoredSession() {
   }
 }
 
-function formatDate(value) {
-  if (!value) return 'Recently'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return 'Recently'
-  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })
-}
-
 function getInitials(name) {
   return (name || 'T')
     .split(' ')
@@ -51,11 +49,12 @@ export default function UserRewardsPage() {
   const [loading, setLoading] = useState(true)
   const [profile, setProfile] = useState({ full_name: 'Traveler', points: 0, level: 1, avatar_url: '' })
   const [userId, setUserId] = useState('')
-  const [pointsHistory, setPointsHistory] = useState([])
-  const [activityHistory, setActivityHistory] = useState([])
-  const [activityHistoryError, setActivityHistoryError] = useState('')
   const [rewards, setRewards] = useState([])
   const [badgeMilestones, setBadgeMilestones] = useState(DEFAULT_REWARD_SETTINGS.milestones)
+  const [earningActions, setEarningActions] = useState(DEFAULT_REWARD_SETTINGS.actions)
+  const [blogReading, setBlogReading] = useState(DEFAULT_REWARD_SETTINGS.blog_reading)
+  const [earningRulesError, setEarningRulesError] = useState('')
+  const [earningInfoOpen, setEarningInfoOpen] = useState(false)
   const [rewardCatalogError, setRewardCatalogError] = useState('')
   const [leaderboard, setLeaderboard] = useState([])
   const [badges, setBadges] = useState([])
@@ -63,6 +62,16 @@ export default function UserRewardsPage() {
   const [weeklyActivityDates, setWeeklyActivityDates] = useState([])
   const [redeeming, setRedeeming] = useState('')
   const [redeemedRewards, setRedeemedRewards] = useState([])
+
+  useEffect(() => {
+    if (!earningInfoOpen) return undefined
+
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') setEarningInfoOpen(false)
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [earningInfoOpen])
 
   useEffect(() => {
     const currentSession = readStoredSession()
@@ -96,25 +105,23 @@ export default function UserRewardsPage() {
           setRedeemedRewards(catalog.redeemedRewardIds || [])
           milestones = catalog.milestones || milestones
           setBadgeMilestones(milestones)
+          setEarningActions(catalog.actions || DEFAULT_REWARD_SETTINGS.actions)
+          setBlogReading(catalog.blogReading || DEFAULT_REWARD_SETTINGS.blog_reading)
+          setEarningRulesError('')
         } catch (error) {
           setRewardCatalogError(error.message || 'Unable to load available rewards.')
+          setEarningRulesError('Unable to load the current point-earning rules. Try reloading this page.')
         }
 
         const weekStart = new Date()
         weekStart.setUTCHours(0, 0, 0, 0)
         weekStart.setUTCDate(weekStart.getUTCDate() - 6)
-        const [{ data: userData }, { data: pointsRows }, { data: badgeRows }, { data: leaderboardRows }, { data: activityRows, error: activityError }, { data: weekActivityRows, error: weekActivityError }] = await Promise.all([
+        const [{ data: userData }, { data: badgeRows }, { data: leaderboardRows }, { data: activityRows, error: activityError }, { data: weekActivityRows, error: weekActivityError }] = await Promise.all([
           supabase
             .from('info_users')
             .select('id, full_name, profile_image_url, points, level, created_at')
             .eq('id', userId)
             .maybeSingle(),
-          supabase
-            .from('user_points')
-            .select('*')
-            .eq('user_id', userId)
-            .order('created_at', { ascending: false })
-            .limit(10),
           supabase
             .from('user_badges')
             .select('*')
@@ -127,7 +134,7 @@ export default function UserRewardsPage() {
             .limit(5),
           supabase
             .from('user_activity_log')
-            .select('id, activity_type, entity_type, entity_id, description, created_at')
+            .select('created_at')
             .eq('user_id', userId)
             .order('created_at', { ascending: false })
             .limit(8),
@@ -152,22 +159,7 @@ export default function UserRewardsPage() {
           level: getLevelFromPoints(nextPoints),
           avatar_url: userData?.profile_image_url || currentSession?.avatar_url || '',
         })
-        setPointsHistory((pointsRows || []).map((entry) => ({
-          id: entry.id,
-          reason: entry.reason || 'Activity reward',
-          points: Number(entry.points || 0),
-          created_at: entry.created_at,
-        })))
-        if (activityError) {
-          console.error('Rewards activity history load failed:', activityError)
-          setActivityHistoryError('Your recent activity could not be loaded.')
-        } else {
-          setActivityHistory((activityRows || []).map((entry) => ({
-            ...entry,
-            title: entry.description || String(entry.activity_type || 'Activity').replace(/_/g, ' '),
-          })))
-          setActivityHistoryError('')
-        }
+        if (activityError) console.error('Rewards activity load failed:', activityError)
         setBadges(allBadges)
         setLeaderboard((leaderboardRows || []).map((entry) => ({
           id: entry.id,
@@ -215,7 +207,8 @@ export default function UserRewardsPage() {
   }
 
   const currentLevel = useMemo(() => getLevelFromPoints(profile.points), [profile.points])
-  const levelProgress = useMemo(() => getLevelProgress(profile.points), [profile.points])
+  const levelProgressInfo = useMemo(() => getLevelProgressDetails(profile.points), [profile.points])
+  const levelProgress = levelProgressInfo.progress
   const weekDays = useMemo(() => {
     const today = new Date()
     today.setUTCHours(0, 0, 0, 0)
@@ -274,7 +267,12 @@ export default function UserRewardsPage() {
           emoji="🏆"
           hideMobileTitle
         >
-          <span className="usr-section-counter usr-rewards-level-chip">Level {currentLevel}</span>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => setEarningInfoOpen(true)} aria-label="How to earn points" title="How to earn points" className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-sky-200 bg-white text-sky-700 hover:bg-sky-50">
+              <Info className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <span className="usr-section-counter usr-rewards-level-chip">Level {currentLevel}</span>
+          </div>
         </UserSectionHeader>
 
         <div className="usr-section-hero usr-section-hero-dark usr-rewards-hero usr-enter">
@@ -324,10 +322,28 @@ export default function UserRewardsPage() {
                   <span>Lv {currentLevel}</span>
                   <span>{profile.points} pts</span>
                 </div>
-                <div className="h-3 overflow-hidden rounded-full bg-slate-200" role="progressbar" aria-label="Level progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={levelProgress}>
+                <div
+                  className="h-3 overflow-hidden rounded-full bg-slate-200"
+                  role="progressbar"
+                  aria-label="Level progress"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={levelProgress}
+                  aria-valuetext={levelProgressInfo.nextLevel
+                    ? `${levelProgress}% complete, ${levelProgressInfo.pointsToNextLevel} points until level ${levelProgressInfo.nextLevel}`
+                    : 'Maximum level reached'}
+                >
                   <div className="usr-rewards-progress-fill h-full rounded-full" style={{ width: `${levelProgress}%` }} />
                 </div>
-                <p className="usr-rewards-progress-caption mt-2 text-right text-xs text-slate-500">{levelProgress}% progress</p>
+                <div className="usr-rewards-progress-caption mt-2 flex flex-wrap items-center justify-between gap-1 text-xs text-slate-500">
+                  <span>{levelProgress}% progress</span>
+                  {levelProgressInfo.nextLevel ? (
+                    <span>
+                      Next: Lv {levelProgressInfo.nextLevel} at {levelProgressInfo.nextLevelPoints.toLocaleString('en-US')} pts
+                      {' · '}{levelProgressInfo.pointsToNextLevel.toLocaleString('en-US', { maximumFractionDigits: 2 })} pts to go
+                    </span>
+                  ) : <span>Maximum level reached</span>}
+                </div>
               </div>
             </div>
 
@@ -371,50 +387,47 @@ export default function UserRewardsPage() {
               </div>
             </div>
 
-            <div className="usr-card usr-enter usr-rewards-history-card p-4 sm:p-5">
-              <div className="profile-overview-heading">
+            <div className="usr-card usr-enter usr-rewards-streak-card p-4 sm:p-5">
+              <div className="mb-4 flex items-center justify-between gap-2">
                 <div>
-                  <p className="profile-overview-eyebrow">Points</p>
-                  <h3>Recent rewards history</h3>
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">Streak</p>
+                  <h3 className="mt-1 text-lg font-bold text-slate-900">Daily login streak</h3>
                 </div>
-                <Briefcase aria-hidden="true" />
+                <Zap className="h-4 w-4 text-cyan-500" />
               </div>
 
-              <ul className="profile-point-history">
-                {pointsHistory.length ? pointsHistory.map((entry) => (
-                  <li key={entry.id}>
-                    <span><strong>{entry.reason}</strong><small>{formatDate(entry.created_at)}</small></span>
-                    <b data-positive={entry.points >= 0}>{entry.points > 0 ? '+' : ''}{entry.points}</b>
-                  </li>
-                )) : (
-                  <li className="text-sm text-slate-500">
-                    Your recent earning history will appear here.
-                  </li>
-                )}
-              </ul>
+              <div className="rounded-2xl border border-slate-100 bg-slate-50 p-4">
+                <p className="text-3xl font-bold text-slate-900">{streakInfo.current} {streakInfo.current === 1 ? 'day' : 'days'}</p>
+                <p className="mt-2 text-sm text-slate-600">Longest streak: {streakInfo.longest} {streakInfo.longest === 1 ? 'day' : 'days'}</p>
+                <div className="usr-rewards-week" aria-label="Last seven days activity">
+                  {weekDays.map((day) => (
+                    <div key={day.key} className={`usr-rewards-week-day${day.active ? ' is-active' : ''}`} aria-label={`${day.key}${day.active ? ', active' : ', no activity'}`}>
+                      <span>{day.label}</span>
+                      <span>{day.day}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
 
             <div className="usr-card usr-enter usr-rewards-history-card p-4 sm:p-5">
               <div className="profile-overview-heading">
                 <div>
-                  <p className="profile-overview-eyebrow">Your account</p>
-                  <h3>Recent activity</h3>
+                  <p className="profile-overview-eyebrow">Your activity</p>
+                  <h3>Reward history</h3>
                 </div>
-                <Sparkles aria-hidden="true" />
+                <History aria-hidden="true" />
               </div>
-              {activityHistoryError ? (
-                <p role="alert" className="mt-3 text-sm text-red-700">{activityHistoryError}</p>
-              ) : activityHistory.length ? (
-                <ul className="profile-point-history">
-                  {activityHistory.map((entry) => (
-                    <li key={entry.id}>
-                      <span><strong>{entry.title}</strong><small>{formatDate(entry.created_at)}</small></span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="mt-3 text-sm text-slate-500">Your community activity will appear here.</p>
-              )}
+              <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                <Link href="/info/user/rewards/history/points" className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-4 text-sm font-semibold text-slate-800 hover:border-sky-300 hover:bg-sky-50">
+                  <span><span className="block">Points history</span><span className="mt-1 block text-xs font-normal text-slate-500">See points earned</span></span>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-sky-700" aria-hidden="true" />
+                </Link>
+                <Link href="/info/user/rewards/history/redemptions" className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-4 text-sm font-semibold text-slate-800 hover:border-emerald-300 hover:bg-emerald-50">
+                  <span><span className="block">Redemption history</span><span className="mt-1 block text-xs font-normal text-slate-500">See rewards redeemed</span></span>
+                  <ChevronRight className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />
+                </Link>
+              </div>
             </div>
           </section>
 
@@ -451,29 +464,6 @@ export default function UserRewardsPage() {
               </div>
             </div>
 
-            <div className="usr-card usr-enter usr-rewards-streak-card p-4 sm:p-5">
-              <div className="mb-4 flex items-center justify-between gap-2">
-                <div>
-                  <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">Streak</p>
-                  <h3 className="mt-1 text-lg font-bold text-slate-900">Daily login streak</h3>
-                </div>
-                <Zap className="h-4 w-4 text-cyan-500" />
-              </div>
-
-              <div className="rounded-2xl border border-slate-100 bg-slate-50 p-4">
-                <p className="text-3xl font-bold text-slate-900">{streakInfo.current} days</p>
-                <p className="mt-2 text-sm text-slate-600">Longest streak: {streakInfo.longest} days</p>
-                <div className="usr-rewards-week" aria-label="Last seven days activity">
-                  {weekDays.map((day) => (
-                    <div key={day.key} className={`usr-rewards-week-day${day.active ? ' is-active' : ''}`} aria-label={`${day.key}${day.active ? ', active' : ', no activity'}`}>
-                      <span>{day.label}</span>
-                      <span>{day.day}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-
             <div className="usr-card usr-enter usr-rewards-redeem-card p-4 sm:p-5">
               <div className="mb-4 flex items-center justify-between gap-2">
                 <div>
@@ -486,13 +476,27 @@ export default function UserRewardsPage() {
               <div className="usr-rewards-redeem-list">
                 {rewardCatalogError && <p className="usr-rewards-redemption-notice" role="alert">{rewardCatalogError}</p>}
                 {rewards.map((reward) => (
-                  <button key={reward.id} type="button" onClick={() => redeemReward(reward)} disabled={Boolean(redeeming) || redeemedRewards.includes(reward.id)} className="usr-rewards-redeem-row usr-lift">
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold text-slate-800">{reward.title}</p>
-                      {reward.description && <p className="text-xs text-slate-500">{reward.description}</p>}
-                      <p className="text-xs text-slate-500">{reward.points} points</p>
-                    </div>
-                    <span className="usr-rewards-redeem-button">{redeeming === reward.id ? 'Redeeming...' : redeemedRewards.includes(reward.id) ? 'Redeemed' : 'Redeem'}</span>
+                  <button
+                    key={reward.id}
+                    type="button"
+                    onClick={() => redeemReward(reward)}
+                    disabled={Boolean(redeeming) || redeemedRewards.includes(reward.id)}
+                    className={`usr-rewards-redeem-row usr-lift${redeemedRewards.includes(reward.id) ? ' is-redeemed' : ''}`}
+                  >
+                    <span className="usr-rewards-redeem-icon" aria-hidden="true">
+                      <Gift className="h-5 w-5" />
+                    </span>
+                    <span className="usr-rewards-redeem-copy">
+                      <span className="usr-rewards-redeem-title">{reward.title}</span>
+                      {reward.description && <span className="usr-rewards-redeem-description">{reward.description}</span>}
+                      <span className="usr-rewards-redeem-cost">
+                        <Sparkles className="h-3 w-3" aria-hidden="true" />
+                        {reward.points} points
+                      </span>
+                    </span>
+                    <span className={`usr-rewards-redeem-button${redeemedRewards.includes(reward.id) ? ' is-redeemed' : ''}`}>
+                      {redeeming === reward.id ? 'Redeeming...' : redeemedRewards.includes(reward.id) ? 'Redeemed' : 'Redeem'}
+                    </span>
                   </button>
                 ))}
                 {!rewardCatalogError && rewards.length === 0 && <p className="text-sm text-slate-500">There are no rewards available right now.</p>}
@@ -501,6 +505,52 @@ export default function UserRewardsPage() {
           </aside>
         </div>
       </div>
+      {earningInfoOpen && (
+        <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-950/55 p-4">
+          <section role="dialog" aria-modal="true" aria-labelledby="earning-info-title" className="max-h-[85vh] w-full max-w-lg overflow-y-auto rounded-3xl bg-white p-5 shadow-2xl sm:p-7">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-[0.2em] text-sky-700">Points guide</p>
+                <h2 id="earning-info-title" className="mt-1 text-xl font-black text-slate-900">How to earn points</h2>
+                <p className="mt-2 text-sm text-slate-600">These earning rules are maintained by the site team.</p>
+              </div>
+              <button type="button" onClick={() => setEarningInfoOpen(false)} aria-label="Close points guide" className="rounded-full p-2 text-slate-500 hover:bg-slate-100">
+                <X className="h-5 w-5" aria-hidden="true" />
+              </button>
+            </div>
+            {earningRulesError ? (
+              <p className="mt-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700" role="alert">{earningRulesError}</p>
+            ) : <ul className="mt-5 space-y-3">
+              {Object.entries(earningActions)
+                .filter(([, action]) => action.enabled && Number(action.points) > 0)
+                .map(([key, action]) => (
+                  <li key={key} className="rounded-2xl border border-slate-200 p-4">
+                    <p className="font-bold text-slate-900">{action.label}</p>
+                    <p className="mt-1 text-sm text-slate-600">
+                      {key === 'approved_community_post'
+                        ? 'Earned when a community post is approved.'
+                        : key === 'approved_blog'
+                          ? 'Earned when a blog post is approved.'
+                          : 'Earned for each helpful comment.'}
+                    </p>
+                    <p className="mt-2 text-sm font-bold text-violet-700">{Number(action.points).toLocaleString('en-US', { maximumFractionDigits: 2 })} points</p>
+                  </li>
+                ))}
+              {blogReading.enabled && Number(blogReading.points) > 0 ? (
+                <li className="rounded-2xl border border-sky-200 bg-sky-50 p-4">
+                  <div className="flex items-center gap-2 font-bold text-slate-900"><BookOpenCheck className="h-4 w-4 text-sky-700" aria-hidden="true" /> Read a published blog</div>
+                  <p className="mt-1 text-sm text-slate-600">
+                    Read at least {blogReading.completion_percent}% of the text. Each section must stay visible for {blogReading.section_dwell_seconds} seconds while this tab is active. Each blog can reward you once; you can earn from up to {blogReading.daily_limit} different blogs per day.
+                  </p>
+                  <p className="mt-2 text-sm font-bold text-sky-800">{Number(blogReading.points).toLocaleString('en-US')} points per blog</p>
+                </li>
+              ) : (
+                <li className="rounded-2xl border border-slate-200 p-4 text-sm text-slate-600">Blog-reading rewards are currently turned off.</li>
+              )}
+            </ul>}
+          </section>
+        </div>
+      )}
     </main>
   )
 }

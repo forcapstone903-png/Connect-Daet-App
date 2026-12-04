@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { FilePenLine, Globe2, Lock, Repeat2, Users, X } from 'lucide-react'
+import { FilePenLine, Globe2, Lock, Repeat2, Share2, Users, X } from 'lucide-react'
 import { supabase } from '@/lib/supabase'
+import { trackUserActivity } from '@/lib/trackActivity'
 
 const PRIVACY_OPTIONS = [
   { value: 'public', label: 'Public', icon: Globe2 },
@@ -20,7 +21,7 @@ function isMissingRepostStatusColumnError(error) {
   )
 }
 
-export default function ShareRepost({ contentType, contentId, userId, onShared, onRepost, originalPost = null, fullWidth = false, compactFeed = false, buttonClassName = '' }) {
+export default function ShareRepost({ contentType, contentId, userId, onShared, onRepost, originalPost = null, fullWidth = false, compactFeed = false, buttonClassName = '', actionLabel, onCopyLink }) {
   const buttonRef = useRef(null)
   const menuRef = useRef(null)
   const [showMenu, setShowMenu] = useState(false)
@@ -258,6 +259,23 @@ export default function ShareRepost({ contentType, contentId, userId, onShared, 
 
   const publishRepostChange = (detail) => {
     onRepost?.(detail)
+    if (detail.action === 'created' && detail.userId && detail.contentType && detail.contentId) {
+      const original = detail.original || originalPost || {}
+      void trackUserActivity({
+        userId: detail.userId,
+        activityType: 'share_content',
+        entityType: detail.contentType,
+        entityId: detail.contentId,
+        description: `Shared ${detail.contentType}`,
+        metadata: {
+          contentTitle: original.title || original.name || detail.contentType,
+          contentType: detail.contentType,
+          authorId: original.author?.id || original.created_by || original.user_id,
+          category: original.category,
+          destination: original.location || original.destination,
+        },
+      })
+    }
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('daet-repost-created', { detail }))
   }
 
@@ -395,12 +413,12 @@ export default function ShareRepost({ contentType, contentId, userId, onShared, 
         onClick={toggleShareMenu}
         aria-haspopup="dialog"
         aria-expanded={showMenu}
-        aria-label={`${reposted ? 'Repost options' : 'Repost'}, ${shareCount} shares`}
+        aria-label={`${reposted ? `${actionLabel || 'Repost'} options` : actionLabel || 'Repost'}, ${shareCount} shares`}
         className={`inline-flex h-9 max-w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-600 hover:text-slate-900 ${fullWidth ? 'w-full' : ''} ${compactFeed ? 'medium-home-share-button' : ''} ${buttonClassName}`}
       >
-        <Repeat2 className={compactFeed ? 'h-[20px] w-[20px]' : 'h-4 w-4'} />
+        {actionLabel ? <Share2 className="h-4 w-4" /> : <Repeat2 className={compactFeed ? 'h-[20px] w-[20px]' : 'h-4 w-4'} />}
         {shareCount > 0 && <span>{shareCount}</span>}
-        {!compactFeed && <span className="hidden sm:inline">Repost</span>}
+        {!compactFeed && <span>{actionLabel || 'Repost'}</span>}
       </button>
 
       {showMenu && typeof document !== 'undefined' && createPortal(
@@ -418,6 +436,19 @@ export default function ShareRepost({ contentType, contentId, userId, onShared, 
           onClick={(event) => event.stopPropagation()}
         >
             <div className="space-y-1">
+              {onCopyLink && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeShareMenu()
+                    void onCopyLink()
+                  }}
+                  className="share-repost-action flex min-h-10 w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-sm font-semibold transition"
+                >
+                  <Share2 className="h-4 w-4 text-slate-500" />
+                  Copy link
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => void handleRepost()}

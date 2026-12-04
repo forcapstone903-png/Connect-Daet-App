@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link'
+import { usePathname } from 'next/navigation'
 import {
   Clock,
   Eye,
@@ -35,6 +36,8 @@ function formatDate(value) {
 }
 
 export default function PublicForumPage() {
+  const pathname = usePathname()
+  const forumPath = pathname.startsWith('/info/user/') ? '/info/user/forums' : '/info/visitor/forum'
   const [threads, setThreads] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -316,7 +319,7 @@ export default function PublicForumPage() {
               {visibleThreads.map((thread, index) => (
                 <Link
                   key={thread.id}
-                  href={`/info/visitor/forum/${thread.id}`}
+                  href={`${forumPath}/${thread.id}`}
                   ref={observe}
                   style={staggerDelay(index, 50, 400)}
                   className="group grid grid-cols-1 items-center gap-3 px-4 py-4 transition-colors hover:bg-sky-50/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500 sm:px-5 md:grid-cols-[minmax(0,1fr)_82px_72px_132px] md:gap-2 md:py-5"

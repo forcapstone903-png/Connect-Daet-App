@@ -44,6 +44,8 @@ export async function GET(request) {
     success: true,
     rewards: settings.rewards.filter((reward) => reward.enabled),
     milestones: settings.milestones,
+    actions: settings.actions,
+    blogReading: settings.blog_reading,
     redeemedRewardIds: (redemptions || []).map((redemption) => redemption.reward_id),
   })
 }

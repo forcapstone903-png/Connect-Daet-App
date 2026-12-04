@@ -3,14 +3,44 @@
 // SYSTEM" block in src/app/globals.css) and the per-route scroll restoration.
 'use client'
 
-import { useEffect } from 'react'
+import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { usePathname } from 'next/navigation'
 import StaffNotificationWidget from '@/app/(subsystems)/info/components/StaffNotificationWidget'
+import RouteBreadcrumbs from '@/app/(subsystems)/info/components/RouteBreadcrumbs'
+import { getStoredSession } from '@/lib/authCookies'
 
 const ADMIN_SCROLL_KEY_PREFIX = 'admin-scroll-position:'
 
+function subscribeToAdminSession(onChange) {
+  window.addEventListener('storage', onChange)
+  return () => window.removeEventListener('storage', onChange)
+}
+
+function getAdminSessionSnapshot() {
+  return getStoredSession()
+}
+
+function getServerAdminSessionSnapshot() {
+  return null
+}
+
 export default function AdminLayout({ children }) {
   const pathname = usePathname()
+  const sessionValue = useSyncExternalStore(
+    subscribeToAdminSession,
+    getAdminSessionSnapshot,
+    getServerAdminSessionSnapshot,
+  )
+  const session = useMemo(() => {
+    if (!sessionValue) return null
+
+    try {
+      return JSON.parse(sessionValue)
+    } catch (error) {
+      console.error('Unable to read admin breadcrumb session:', error)
+      return null
+    }
+  }, [sessionValue])
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined
@@ -51,6 +81,14 @@ export default function AdminLayout({ children }) {
 
   return (
     <div className="admin-page-shell">
+      {session && (
+        <div style={{ marginLeft: 'var(--admin-sidebar-width)' }}>
+          <RouteBreadcrumbs
+            role={session.role || session.user_type}
+            permissionOverrides={session.perms}
+          />
+        </div>
+      )}
       {children}
       <StaffNotificationWidget />
     </div>

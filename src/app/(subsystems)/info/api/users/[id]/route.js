@@ -15,6 +15,30 @@ function canViewVisibility(visibility, authorId, viewerId, followedUserIds) {
   return true
 }
 
+function isMissingUsernameColumn(error) {
+  const details = [error?.message, error?.details, error?.hint].filter(Boolean).join(' ')
+  return error?.code === '42703'
+    || error?.code === 'PGRST204'
+    || /(?:column|schema cache).*username|username.*(?:column|does not exist|schema cache)/i.test(details)
+}
+
+async function getProfileUser(profileId) {
+  let result = await adminSupabase
+    .from('info_users')
+    .select('id, full_name, username, profile_image_url, bio, city, country, points, level, user_type, status, created_at')
+    .eq('id', profileId)
+    .maybeSingle()
+
+  if (result.error && isMissingUsernameColumn(result.error)) {
+    result = await adminSupabase
+      .from('info_users')
+      .select('id, full_name, profile_image_url, bio, city, country, points, level, user_type, status, created_at')
+      .eq('id', profileId)
+      .maybeSingle()
+  }
+  return result
+}
+
 export async function GET(request, { params }) {
   if (!adminSupabase) {
     return NextResponse.json({ success: false, message: 'Profile service is not configured.' }, { status: 500 })
@@ -29,12 +53,8 @@ export async function GET(request, { params }) {
   const archivedOnly = new URL(request.url).searchParams.get('archived') === 'true'
 
   try {
-    const [{ data: userData, error: userError }, { data: profileData, error: profileError }, { data: followRow, error: followError }, { data: followRequestRow, error: followRequestError }, { data: reverseFollowRow, error: reverseFollowError }] = await Promise.all([
-      adminSupabase
-        .from('info_users')
-        .select('id, full_name, profile_image_url, bio, city, country, points, level, user_type, status, created_at')
-        .eq('id', profileId)
-        .maybeSingle(),
+    const [{ data: userData, error: userError }, { data: profileData, error: profileError }, { data: followRow, error: followError }, { data: followRequestRow, error: followRequestError }, { data: reverseFollowRow, error: reverseFollowError }, trustResult] = await Promise.all([
+      getProfileUser(profileId),
       adminSupabase
         .from('profiles')
         .select('user_id, full_name, profile_image_url, cover_photo_url, bio, city, country, privacy_level, is_public')
@@ -65,6 +85,11 @@ export async function GET(request, { params }) {
             .eq('following_id', viewerId)
             .maybeSingle()
         : Promise.resolve({ data: null }),
+      adminSupabase
+        .from('user_trust_profiles')
+        .select('is_verified')
+        .eq('user_id', profileId)
+        .maybeSingle(),
     ])
 
     if (userError) throw userError
@@ -72,6 +97,7 @@ export async function GET(request, { params }) {
     if (followError) throw followError
     if (reverseFollowError) throw reverseFollowError
     if (followRequestError) throw followRequestError
+    if (trustResult.error && !['42P01', 'PGRST205'].includes(trustResult.error.code)) throw trustResult.error
     if (!userData || userData.status !== 'active') {
       return NextResponse.json({ success: false, message: 'This profile could not be found.' }, { status: 404 })
     }
@@ -87,7 +113,7 @@ export async function GET(request, { params }) {
       (async () => {
         const query = adminSupabase
           .from('info_user_posts')
-          .select('id, user_id, title, content, created_at, updated_at, visibility')
+          .select('id, user_id, title, content, status, created_at, updated_at, visibility')
           .eq('user_id', profileId)
           .order('created_at', { ascending: false })
           .limit(20)
@@ -107,7 +133,10 @@ export async function GET(request, { params }) {
           return { data: [], error }
         }
 
-        const { data, error } = await query.in('status', ['active', 'published'])
+        const visibleStatuses = isOwnProfile
+          ? ['active', 'published', 'pending', 'rejected']
+          : ['active', 'published']
+        const { data, error } = await query.in('status', visibleStatuses)
         if (!error) return { data: data || [], error: null }
         if (String(error.message || '').toLowerCase().includes('info_user_posts') && String(error.message || '').toLowerCase().includes('status')) {
           const { data: legacyData, error: legacyError } = await adminSupabase
@@ -334,6 +363,7 @@ export async function GET(request, { params }) {
       blocked_ids: (blockedRows || []).map((row) => row.blocked_id),
       profile: canViewProfileContent ? {
         ...userData,
+        is_verified: trustResult.data?.is_verified === true,
         full_name: profileData?.full_name || userData.full_name,
         profile_image_url: userData.profile_image_url || profileData?.profile_image_url || null,
         cover_photo_url: profileData?.cover_photo_url || null,
@@ -346,6 +376,7 @@ export async function GET(request, { params }) {
         id: userData.id,
         full_name: profileData?.full_name || userData.full_name,
         profile_image_url: userData.profile_image_url || profileData?.profile_image_url || null,
+        is_verified: trustResult.data?.is_verified === true,
         is_private: true,
       },
       content: {

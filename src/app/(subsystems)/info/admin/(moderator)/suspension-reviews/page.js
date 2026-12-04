@@ -113,9 +113,9 @@ export default function AdminSuspensionReviewsPage() {
           </div>
         )}
         {loading && reviews.length === 0 ? (
-          <div className="space-y-4" aria-label="Loading suspension review cases">
+          <div className="w-full min-w-0 max-w-full space-y-4" aria-label="Loading suspension review cases">
             {[0, 1, 2].map((item) => (
-              <article key={item} className="rounded-2xl border border-slate-200 bg-white p-5">
+              <article key={item} className="min-w-0 max-w-full overflow-hidden rounded-2xl border border-slate-200 bg-white p-5">
                 <div className="flex flex-wrap justify-between gap-3">
                   <div className="h-5 w-2/5 animate-pulse rounded-full bg-slate-200" />
                   <div className="h-7 w-24 animate-pulse rounded-full bg-slate-100" />

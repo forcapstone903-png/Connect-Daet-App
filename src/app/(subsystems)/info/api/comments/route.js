@@ -264,9 +264,10 @@ export async function DELETE(request) {
     if (!comment) return NextResponse.json({ success: false, message: 'Comment not found.' }, { status: 404 })
 
     const isAdmin = normalizeStaffRole(session.role) === 'admin'
+    const isCommentAuthor = comment.user_id === session.user_id
     const contentOwnerId = await resolveOwnerId(adminSupabase, comment.content_type, comment.content_id)
-    if (!isAdmin && contentOwnerId !== session.user_id) {
-      return NextResponse.json({ success: false, message: 'Only the post owner or an admin can delete this comment.' }, { status: 403 })
+    if (!isAdmin && !isCommentAuthor && contentOwnerId !== session.user_id) {
+      return NextResponse.json({ success: false, message: 'You can only delete your own comments.' }, { status: 403 })
     }
 
     const { data: deleted, error: deleteError } = await adminSupabase
@@ -363,7 +364,7 @@ export async function POST(request) {
         gif_url: gifUrl,
         sticker_url: stickerUrl,
         relevance_score: 0,
-        status: 'active',
+        status: 'pending',
       })
       .select('id, content_type, content_id, user_id, parent_id, body, gif_url, sticker_url, relevance_score, status, created_at')
       .single()
@@ -375,55 +376,21 @@ export async function POST(request) {
 
     const actor = await adminSupabase.from('info_users').select('full_name').eq('id', session.user_id).maybeSingle()
     const actorName = actor?.data?.full_name || 'Someone'
-    const ownerId = await resolveOwnerId(adminSupabase, contentType, contentId)
-    const ownerLink = routeForEntity(contentType, contentId)
-    const { data: parentComment } = replyTo
-      ? await adminSupabase.from('content_comments').select('user_id').eq('id', replyTo).maybeSingle()
-      : { data: null }
-
-    const safeCommentExcerpt = commentBody.replace(/\s+/g, ' ').trim()
-    const truncatedCommentExcerpt = safeCommentExcerpt.length > 120 ? `${safeCommentExcerpt.slice(0, 120).trim()}…` : safeCommentExcerpt
-    const quotedCommentExcerpt = `"${truncatedCommentExcerpt}"`
-
-    const rows = []
-    const recipients = new Set([ownerId, parentComment?.user_id].filter((recipientId) => recipientId && recipientId !== session.user_id))
-    for (const recipientId of recipients) {
-      const isReplyRecipient = Boolean(replyTo && recipientId === parentComment?.user_id)
-      rows.push({
-        user_id: recipientId,
-        title: isReplyRecipient ? 'New reply to your comment' : 'New comment',
-        message: isReplyRecipient
-          ? `${actorName} replied to your comment: ${quotedCommentExcerpt}`
-          : `${actorName} commented on your ${contentType}: ${quotedCommentExcerpt}`,
-        type: 'comment',
-        is_read: false,
-        created_at: new Date().toISOString(),
-        updated_at: new Date().toISOString(),
-        link: `${ownerLink}#comment-${data.id}`,
-        post_id: contentId,
-        comment_id: data.id,
-        reply_id: replyTo ? data.id : null,
-        post_owner_id: ownerId,
-        actor_id: session.user_id,
-      })
-    }
-
     const mentions = await resolveMentions(adminSupabase, commentBody, session.user_id, data.id, mentionRefs)
     const mentionData = mentions.map((mention) => ({ mentioned_user_id: mention.mentioned_user_id, display_name: mention.display_name }))
     if (mentionData.length) {
       await adminSupabase.from('content_comments').update({ mention_data: mentionData }).eq('id', data.id)
       data.mention_data = mentionData
     }
-    const mentionRows = await mentionNotificationTargets(adminSupabase, mentions, session.user_id, actorName, contentType, contentId, data.id, ownerId, Boolean(replyTo))
-    rows.push(...mentionRows)
-    const mentionedUserIds = new Set(mentionRows.map((mention) => mention.user_id))
-    const notificationRows = rows.filter((row) => !(row.type === 'comment' && mentionedUserIds.has(row.user_id)))
-
-    if (notificationRows.length > 0) {
-      await dedupeAndInsertNotifications(adminSupabase, notificationRows)
-    }
-
-    return NextResponse.json({ success: true, comment: data })
+    const profanityHeld = ['hidden', 'deleted'].includes(data.status)
+    return NextResponse.json({
+      success: true,
+      comment: data,
+      pendingApproval: true,
+      message: profanityHeld
+        ? 'Your comment was automatically hidden and sent to moderators for review because it matched a configured profanity filter.'
+        : 'Your comment was submitted and is awaiting moderator approval.',
+    })
   } catch (error) {
     console.error('Comment submit route error:', error)
     return NextResponse.json({ success: false, message: publicErrorMessage(error, 'Unable to post comment.') }, { status: 500 })

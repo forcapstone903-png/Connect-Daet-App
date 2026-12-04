@@ -167,9 +167,9 @@ export default function DashboardSpotlightPage() {
           description="Choose a specific published item or let the dashboard automatically use the most popular eligible content. Disabled categories will not appear."
         >
           {loading ? (
-            <div className="grid gap-4 md:grid-cols-3" aria-label="Loading spotlight content">
+            <div className="grid min-w-0 gap-4 md:grid-cols-3" aria-label="Loading spotlight content">
               {[0, 1, 2].map((item) => (
-                <div key={item} className="h-40 animate-pulse rounded-xl bg-slate-100" />
+                <div key={item} className="h-40 min-w-0 max-w-full animate-pulse rounded-xl bg-slate-100" />
               ))}
             </div>
           ) : (

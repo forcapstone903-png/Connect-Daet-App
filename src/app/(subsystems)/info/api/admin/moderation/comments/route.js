@@ -191,6 +191,57 @@ export async function POST(request) {
   }
 
   const action = body?.action
+  if (action === 'approve' || action === 'reject') {
+    const source = String(body?.source || '')
+    const contentId = String(body?.contentId || '')
+    const commentId = String(body?.commentId || '')
+    if (!['content_comments', 'forum_replies', 'info_comments'].includes(source)
+      || !isValidUuid(commentId)
+      || (source !== 'info_comments' && !isValidUuid(contentId))) {
+      return respond({ success: false, message: 'Choose a valid pending comment.' }, 400)
+    }
+
+    try {
+      const approvedStatus = source === 'forum_replies' || source === 'content_comments'
+        ? 'active'
+        : 'approved'
+      const rejectedStatus = source === 'forum_replies' || source === 'content_comments'
+        ? 'hidden'
+        : 'rejected'
+
+      let query = client.from(source).update({
+        status: action === 'approve' ? approvedStatus : rejectedStatus,
+      }).eq('id', commentId).eq('status', 'pending')
+
+      if (source === 'forum_replies') query = query.eq('thread_id', contentId)
+      if (source === 'content_comments') {
+        query = query.eq('content_type', body.contentType).eq('content_id', contentId)
+      }
+      if (source === 'info_comments') query = query.eq('blog_id', contentId)
+
+      const { data, error } = await query.select('id, user_id').maybeSingle()
+      if (error) throw error
+      if (!data) return respond({ success: false, message: 'This comment is no longer pending.' }, 404)
+
+      await writeAudit(
+        client,
+        authorization.session.user_id,
+        action === 'approve' ? 'moderator_approved_comment' : 'moderator_rejected_comment',
+        source,
+        commentId,
+        { contentId }
+      )
+      return respond({
+        success: true,
+        commentId,
+        status: action === 'approve' ? 'approved' : 'rejected',
+      })
+    } catch (error) {
+      console.error('Moderator comment approval failed:', error)
+      return respond({ success: false, message: 'Unable to update this comment approval.' }, 500)
+    }
+  }
+
   const userId = String(body?.userId || '')
   if (!['mute', 'unmute'].includes(action) || !isValidUuid(userId) || userId === authorization.session.user_id) {
     return respond({ success: false, message: 'Choose a valid community member and mute action.' }, 400)

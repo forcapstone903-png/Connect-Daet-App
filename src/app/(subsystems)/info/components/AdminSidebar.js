@@ -32,6 +32,7 @@ const adminNavigationSections = [
     label: 'Public Information',
     modules: [
       { id: 'faqs', label: 'Frequently Asked Questions', iconName: 'feedback', href: '/info/admin/faqs' },
+      { id: 'announcements', label: 'Announcements', iconName: 'notifications', href: '/info/admin/announcement' },
     ],
   },
   {
@@ -60,6 +61,7 @@ const adminNavigationSections = [
           { href: '/info/admin/settings/security', label: 'Security Policy', iconName: 'lock', exact: true },
           { href: '/info/admin/settings/login-security', label: 'Failed Sign-ins', iconName: 'lock', exact: true },
           { href: '/info/admin/settings/email', label: 'Email Delivery', iconName: 'notifications', exact: true },
+          { href: '/info/admin/settings/rewards', label: 'Rewards & Points', iconName: 'analytics', exact: true },
         ],
       },
       { id: 'notifications-inbox', label: 'Notification Inbox', iconName: 'notifications', badgeKey: 'unreadNotifications', href: '/info/admin/notifications/inbox' },
@@ -148,6 +150,12 @@ const staffNavigationSections = [
         iconName: 'feedback',
         href: '/info/admin/reviews',
       },
+      {
+        id: 'rewards-settings',
+        label: 'Rewards & Points',
+        iconName: 'analytics',
+        href: '/info/admin/settings/rewards',
+      },
     ],
   },
   {
@@ -169,7 +177,6 @@ const staffNavigationSections = [
     id: 'moderation',
     label: 'Moderation',
     modules: [
-      { id: 'reported-content', label: 'Post Moderation', iconName: 'moderation', href: '/info/admin/post-moderation', exact: true },
       { id: 'inquiry-forum', label: 'Inquiry Forum', iconName: 'forum', href: '/info/admin/inquiry-forum', exact: true },
       { id: 'forum-submissions', label: 'Forum Submissions', iconName: 'content', href: '/info/admin/forum-submissions', exact: true },
       { id: 'suspension-reviews', label: 'Account Suspension Reviews', iconName: 'shield-check', href: '/info/admin/suspension-reviews' },
@@ -246,15 +253,22 @@ const moderatorNavigationSections = [
     ],
   },
   {
-    id: 'work-queue',
-    label: 'Work Queue',
+    id: 'moderation',
+    label: 'Moderation',
     modules: [
       { id: 'pending-blogs', label: 'Pending Blogs', iconName: 'blog', badgeKey: 'pendingApprovals', href: '/info/admin/blogs?status=pending', ignoreQuery: true },
-      { id: 'community-posts', label: 'Community Posts', iconName: 'moderation', href: '/info/admin/post-moderation', exact: true },
-      { id: 'forum-submissions', label: 'Forum Submissions', iconName: 'content', href: '/info/admin/forum-submissions', exact: true },
-      { id: 'open-reports', label: 'Open Reports', iconName: 'moderation', href: '/info/admin/moderation', exact: true },
-      { id: 'suspension-appeals', label: 'Suspension Appeals', iconName: 'shield-check', href: '/info/admin/suspension-reviews' },
+      { id: 'reports-restrictions', label: 'Reports & Restrictions', iconName: 'moderation', href: '/info/admin/moderation', exact: true },
       { id: 'inquiries', label: 'Inquiries', iconName: 'feedback', href: '/info/admin/inquiry-forum', exact: true },
+    ],
+  },
+  {
+    id: 'community',
+    label: 'Community',
+    modules: [
+      { id: 'forum', label: 'Forum', iconName: 'forum', href: '/info/admin/forum', exact: true },
+      { id: 'announcements', label: 'Announcements', iconName: 'notifications', href: '/info/admin/announcement' },
+      { id: 'community-guidelines', label: 'Community Guidelines', iconName: 'content', href: '/info/admin/community-guidelines' },
+      { id: 'dashboard-spotlight', label: 'Dashboard Spotlight', iconName: 'content', href: '/info/admin/dashboard-spotlight' },
     ],
   },
   {
@@ -266,28 +280,16 @@ const moderatorNavigationSections = [
     ],
   },
   {
-    id: 'community',
-    label: 'Community',
-    modules: [
-      { id: 'dashboard-spotlight', label: 'Dashboard Spotlight', iconName: 'content', href: '/info/admin/dashboard-spotlight' },
-      { id: 'forum', label: 'Forum', iconName: 'forum', href: '/info/admin/forum' },
-      { id: 'announcements', label: 'Announcements', iconName: 'notifications', href: '/info/admin/announcement' },
-      { id: 'community-guidelines', label: 'Community Guidelines', iconName: 'content', href: '/info/admin/community-guidelines' },
-      { id: 'media-library', label: 'Media Library', iconName: 'image', href: '/info/admin/file-management' },
-    ],
-  },
-  {
     id: 'communication',
     label: 'Communication',
     modules: [
       { id: 'staff-chat', label: 'Staff Chat', iconName: 'forum', href: '/info/admin/staff-chat' },
-      { id: 'notification-inbox', label: 'Notification Inbox', iconName: 'notifications', href: '/info/admin/notifications/inbox' },
-      { id: 'moderation-notifications', label: 'Post Notifications', iconName: 'notifications', badgeKey: 'unreadNotifications', href: '/info/admin/moderation/notifications' },
+      { id: 'notifications', label: 'Notifications', iconName: 'notifications', badgeKey: 'unreadNotifications', href: '/info/admin/moderation/notifications' },
     ],
   },
   {
-    id: 'account',
-    label: 'Account',
+    id: 'personal',
+    label: 'Personal',
     modules: [
       { id: 'my-account', label: 'My Account', iconName: 'profile', href: '/info/admin/account' },
     ],
