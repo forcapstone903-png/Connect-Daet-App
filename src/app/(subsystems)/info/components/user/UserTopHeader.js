@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import Link from 'next/link'
 import Form from 'next/form'
@@ -528,7 +528,11 @@ export default function UserTopHeader({
 
   return (
     <>
-      {standaloneNavigation && !desktopOnly && <MobileNav mobileOnly />}
+      {standaloneNavigation && !desktopOnly && (
+        <Suspense fallback={null}>
+          <MobileNav mobileOnly />
+        </Suspense>
+      )}
       {!mobileOnly && <header className="usr-desktop-header fixed inset-x-0 top-0 z-50 hidden h-16 items-center gap-5 border-b border-white/10 bg-[#171717] px-6 text-slate-100 shadow-sm lg:flex">
         {showDesktopNavigationToggle && (
           <button

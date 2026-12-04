@@ -1,5 +1,6 @@
 'use client'
 
+import { Suspense } from 'react'
 import './user-sections.css'
 import MobileNav from '@/app/(subsystems)/info/components/user/MobileNav'
 import UserTopHeader from '@/app/(subsystems)/info/components/user/UserTopHeader'
@@ -13,7 +14,11 @@ export default function UserLayout({ children }) {
 
   return (
     <>
-      {!isConversationPage && <MobileNav />}
+      {!isConversationPage && (
+        <Suspense fallback={null}>
+          <MobileNav />
+        </Suspense>
+      )}
       <UserTopHeader
         desktopOnly
         homeHref="/info/user/dashboard"
