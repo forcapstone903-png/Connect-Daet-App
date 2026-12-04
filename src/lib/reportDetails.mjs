@@ -8,6 +8,6 @@ export function normalizeReportDetails(reason, description) {
 export function isValidReportDetails({ reason, description }) {
   return reason.length > 0
     && reason.length <= 120
-    && description.length >= 20
+    && description.length > 0
     && description.length <= 2000
 }

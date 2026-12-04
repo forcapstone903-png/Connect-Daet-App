@@ -395,8 +395,8 @@ export default function RatingsReviews({ attractionId, userId, onRatingSummaryCh
     if (!userId || !reviewReportTarget) return
     const reason = reviewReportReason.trim()
     const description = reviewReportDescription.trim()
-    if (!reason || description.length < 20) {
-      setActionError('Choose a reason and explain the issue in at least 20 characters.')
+    if (!reason || !description) {
+      setActionError('Choose a reason and add an explanation.')
       return
     }
     setSubmittingReviewReport(true)
@@ -703,13 +703,12 @@ export default function RatingsReviews({ attractionId, userId, onRatingSummaryCh
               </select>
             </label>
             <label className="mt-4 block text-sm font-semibold text-slate-700">
-              Explanation or evidence (required, at least 20 characters)
+              Explanation or evidence (required)
               <textarea
                 value={reviewReportDescription}
                 onChange={(event) => setReviewReportDescription(event.target.value)}
                 rows={4}
                 required
-                minLength={20}
                 maxLength={2000}
                 className="mt-2 w-full resize-y rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal"
               />
@@ -719,7 +718,7 @@ export default function RatingsReviews({ attractionId, userId, onRatingSummaryCh
               <button type="button" onClick={() => setReviewReportOpen(false)} disabled={submittingReviewReport} className="min-h-11 rounded-lg border border-slate-300 bg-slate-100 text-sm font-semibold text-slate-700">
                 Cancel
               </button>
-              <button type="submit" disabled={submittingReviewReport || !reviewReportReason.trim() || reviewReportDescription.trim().length < 20} className="min-h-11 rounded-lg bg-rose-600 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
+              <button type="submit" disabled={submittingReviewReport || !reviewReportReason.trim() || !reviewReportDescription.trim()} className="min-h-11 rounded-lg bg-rose-600 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">
                 {submittingReviewReport ? 'Submitting…' : 'Submit report'}
               </button>
             </div>

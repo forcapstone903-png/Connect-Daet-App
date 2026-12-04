@@ -12,12 +12,13 @@ test('report details are normalized before validation', () => {
   assert.equal(isValidReportDetails(details), true)
 })
 
-test('report submissions require a reason and at least 20 characters of explanation', () => {
+test('report submissions require a reason and a non-empty explanation', () => {
   assert.equal(isValidReportDetails(normalizeReportDetails('', 'This explanation is long enough.')), false)
-  assert.equal(isValidReportDetails(normalizeReportDetails('Spam', 'Too short')), false)
+  assert.equal(isValidReportDetails(normalizeReportDetails('Spam', 'Short')), true)
+  assert.equal(isValidReportDetails(normalizeReportDetails('Spam', ' ')), false)
 })
 
 test('report reason and explanation lengths are capped', () => {
-  assert.equal(isValidReportDetails(normalizeReportDetails('r'.repeat(121), 'e'.repeat(20))), false)
+  assert.equal(isValidReportDetails(normalizeReportDetails('r'.repeat(121), 'e')), false)
   assert.equal(isValidReportDetails(normalizeReportDetails('Spam', 'e'.repeat(2001))), false)
 })

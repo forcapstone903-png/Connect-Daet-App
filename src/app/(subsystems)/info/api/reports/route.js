@@ -55,7 +55,7 @@ export async function POST(request) {
   const itemId = String(body?.itemId || '').trim()
   const { reason, description } = normalizeReportDetails(body?.reason, body?.description)
   if (!source || !itemId || !isValidReportDetails({ reason, description })) {
-    return respond({ success: false, message: 'Choose a report reason and explain the issue in at least 20 characters.' }, 400)
+    return respond({ success: false, message: 'Choose a report reason and add an explanation.' }, 400)
   }
 
   let itemResult = await client

@@ -546,7 +546,7 @@ export default function ThreadDetailPage() {
       notifyToast('Please log in to submit a report.', 'warning')
       return
     }
-    if (!reportTarget || !reportReason.trim() || reportDescription.trim().length < 20 || userId === reportTarget.user_id) return
+    if (!reportTarget || !reportReason.trim() || !reportDescription.trim() || userId === reportTarget.user_id) return
 
     setSubmittingReport(true)
     try {
@@ -935,12 +935,12 @@ export default function ThreadDetailPage() {
                 <option>Other</option>
               </select>
             </label>
-            <label className="mt-3 block text-xs font-semibold text-slate-700">Explanation or evidence <span className="font-normal text-slate-400">(required, at least 20 characters)</span>
-              <textarea value={reportDescription} onChange={(event) => setReportDescription(event.target.value)} rows={4} required minLength={20} maxLength={2000} placeholder="Describe what happened and where to find the issue..." className="mt-1 w-full resize-none rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal outline-none focus:border-sky-400" />
+            <label className="mt-3 block text-xs font-semibold text-slate-700">Explanation or evidence <span className="font-normal text-slate-400">(required)</span>
+              <textarea value={reportDescription} onChange={(event) => setReportDescription(event.target.value)} rows={4} required maxLength={2000} placeholder="Describe what happened and where to find the issue..." className="mt-1 w-full resize-none rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal outline-none focus:border-sky-400" />
             </label>
             <div className="mt-4 flex justify-end gap-2">
               <button type="button" onClick={closeReportForm} className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-200">Cancel</button>
-              <button type="button" onClick={submitReplyReport} disabled={submittingReport || !reportReason.trim() || reportDescription.trim().length < 20} className="rounded-lg bg-red-600 px-3 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50">{submittingReport ? 'Submitting...' : 'Submit report'}</button>
+              <button type="button" onClick={submitReplyReport} disabled={submittingReport || !reportReason.trim() || !reportDescription.trim()} className="rounded-lg bg-red-600 px-3 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50">{submittingReport ? 'Submitting...' : 'Submit report'}</button>
             </div>
           </div>
         </div>

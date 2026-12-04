@@ -25,8 +25,8 @@ export default function ReportFormDialog({ subject = 'content', onClose, onSubmi
   const handleSubmit = async (event) => {
     event.preventDefault()
     const details = description.trim()
-    if (!reason || details.length < 20) {
-      setError('Choose a reason and explain what happened in at least 20 characters.')
+    if (!reason || !details) {
+      setError('Choose a reason and add an explanation.')
       return
     }
 
@@ -109,14 +109,13 @@ export default function ReportFormDialog({ subject = 'content', onClose, onSubmi
               setError('')
             }}
             required
-            minLength={20}
             maxLength={2000}
             rows={5}
             placeholder="Describe what happened and where to find the issue. Include relevant context or a link if helpful."
             className="mt-1.5 w-full resize-y rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal text-slate-900 outline-none focus:border-sky-500 focus:ring-2 focus:ring-sky-100"
           />
           <span className="mt-1 block text-right text-xs font-normal text-slate-500">
-            {description.trim().length}/2000 characters · at least 20 required
+            {description.trim().length}/2000 characters
           </span>
         </label>
 
@@ -133,7 +132,7 @@ export default function ReportFormDialog({ subject = 'content', onClose, onSubmi
           </button>
           <button
             type="submit"
-            disabled={submitting || !reason || description.trim().length < 20}
+            disabled={submitting || !reason || !description.trim()}
             className="min-h-11 rounded-lg bg-rose-600 px-4 text-sm font-semibold text-white hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {submitting ? 'Submitting…' : 'Submit report'}
