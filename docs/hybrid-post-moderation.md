@@ -15,6 +15,9 @@ Critical threat signals are always priority-review signals. A score below 30
 alone never publishes a post: every check must pass and the author must satisfy
 the current account-age, prior-approval, rejection, violation, report, and
 posting-rate requirements.
+The recent-post limit counts submitted content within the configured window;
+unsent drafts do not consume the limit. Trusted accounts still follow this
+site-wide posting-rate limit.
 
 Auto-publishing is disabled by default. An administrator can enable it and set
 the trust requirements under **Admin → Moderation → Reports → Low-risk

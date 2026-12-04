@@ -461,9 +461,18 @@ test('follower post notifications are sent only by publication workflows', () =>
 
   assert.match(activityRoute, /if \(activityType !== 'new_post'\)/)
   assert.doesNotMatch(activityRoute, /if \(activityType === 'new_post'\) \{\s*const \{ data: followers/)
-  assert.match(createBlogRoute, /if \(moderation\.auto_published && moderation\.created_by\)[\s\S]*?notifyFollowers/)
-  assert.match(updateBlogRoute, /if \(moderation\.auto_published && moderation\.created_by\)[\s\S]*?notifyFollowers/)
+  assert.match(createBlogRoute, /if \(moderation\?\.auto_published\)[\s\S]*?notifyFollowers[\s\S]*?authorId: moderation\.created_by \|\| userId/)
+  assert.match(updateBlogRoute, /if \(moderation\?\.auto_published\)[\s\S]*?notifyFollowers[\s\S]*?authorId: moderation\.created_by \|\| userId/)
   assert.match(approveBlogRoute, /if \(action === 'approve' && data\?\.created_by\)[\s\S]*?notifyFollowers/)
+})
+
+test('posting-rate limits count submissions and exclude unsent drafts', () => {
+  const migration = read('supabase', 'migrations', '168_count_submissions_not_drafts.sql')
+
+  assert.match(migration, /approval_status IS DISTINCT FROM 'draft'[\s\S]*?submitted_at IS NOT NULL/)
+  assert.match(migration, /FROM public\.info_user_posts[\s\S]*?status <> 'draft'/)
+  assert.match(migration, /FROM public\.forum_threads[\s\S]*?status <> 'draft'/)
+  assert.match(migration, /WHERE submitted_at >= NOW\(\) - INTERVAL '10 minutes'/)
 })
 
 test('moderation RLS helpers authorize only active staff and retain deduplication indexes', () => {

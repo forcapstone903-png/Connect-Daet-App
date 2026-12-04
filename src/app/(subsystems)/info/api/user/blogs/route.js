@@ -157,9 +157,9 @@ export async function POST(request) {
             ? `Your story remains unpublished for review: ${moderation.moderation_reason}`
             : 'Your story is saved and awaiting administrator review.'
         }
-        if (moderation.auto_published && moderation.created_by) {
+        if (moderation?.auto_published) {
           await notifyFollowers(adminSupabase, {
-            authorId: moderation.created_by,
+            authorId: moderation.created_by || userId,
             type: 'post',
             link: `/info/user/blogs/${data.id}`,
             postId: data.id,

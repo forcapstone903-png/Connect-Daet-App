@@ -172,9 +172,9 @@ export async function PATCH(request, { params }) {
           ? 'Uploaded media could not be verified as stored; administrator review is required.'
           : '',
       })
-      if (moderation.auto_published && moderation.created_by) {
+      if (moderation?.auto_published) {
         await notifyFollowers(adminSupabase, {
-          authorId: moderation.created_by,
+          authorId: moderation.created_by || userId,
           type: 'post',
           link: `/info/user/blogs/${blogId}`,
           postId: blogId,
