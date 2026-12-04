@@ -475,6 +475,16 @@ test('posting-rate limits count submissions and exclude unsent drafts', () => {
   assert.match(migration, /WHERE submitted_at >= NOW\(\) - INTERVAL '10 minutes'/)
 })
 
+test('community post moderation is linked in the sidebar and opens its queue', () => {
+  const postModerationPage = read('src', 'app', '(subsystems)', 'info', 'admin', '(moderator)', 'post-moderation', 'page.js')
+  const moderationPage = read('src', 'app', '(subsystems)', 'info', 'admin', '(moderator)', 'moderation', 'page.js')
+  const sidebar = read('src', 'app', '(subsystems)', 'info', 'components', 'AdminSidebar.js')
+
+  assert.match(sidebar, /label: 'Community Posts', iconName: 'content', href: '\/info\/admin\/post-moderation', exact: true/)
+  assert.match(postModerationPage, /export \{ default \} from '\.\.\/moderation\/page'/)
+  assert.match(moderationPage, /pathname === '\/info\/admin\/post-moderation'[\s\S]*?'posts'/)
+})
+
 test('moderation RLS helpers authorize only active staff and retain deduplication indexes', () => {
   const migration = read('supabase', 'migrations', '134_active_staff_moderation_rls.sql')
   const proxy = read('src', 'proxy.js')

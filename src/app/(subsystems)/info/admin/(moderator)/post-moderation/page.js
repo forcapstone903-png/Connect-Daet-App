@@ -1,5 +1,1 @@
-import { redirect } from 'next/navigation'
-
-export default function PostModerationPage() {
-  redirect('/info/admin/moderation')
-}
+export { default } from '../moderation/page'

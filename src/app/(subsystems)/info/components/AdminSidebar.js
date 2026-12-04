@@ -257,6 +257,7 @@ const moderatorNavigationSections = [
     label: 'Moderation',
     modules: [
       { id: 'pending-blogs', label: 'Pending Blogs', iconName: 'blog', badgeKey: 'pendingApprovals', href: '/info/admin/blogs?status=pending', ignoreQuery: true },
+      { id: 'community-posts', label: 'Community Posts', iconName: 'content', href: '/info/admin/post-moderation', exact: true },
       { id: 'reports-restrictions', label: 'Reports & Restrictions', iconName: 'moderation', href: '/info/admin/moderation', exact: true },
       { id: 'inquiries', label: 'Inquiries', iconName: 'feedback', href: '/info/admin/inquiry-forum', exact: true },
     ],

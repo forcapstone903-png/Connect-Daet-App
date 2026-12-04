@@ -162,13 +162,14 @@ function AdminModerationPageContent() {
     notifyToast(message, isError ? 'error' : undefined);
   }, []);
 
-  const loadModerationState = useCallback(async () => {
+  const loadModerationState = useCallback(async (isActive = () => true) => {
     const response = await fetch('/info/api/admin/moderation', {
       credentials: 'same-origin',
       cache: 'no-store',
     });
     const result = await response.json();
     if (!response.ok || !result.success) throw new Error(result.message || 'Unable to load moderation records.');
+    if (!isActive()) return;
     setBlockedUsers(result.blockedUsers || []);
     setModerationLog(result.logs || []);
     setReportQueue(result.reports || []);
@@ -761,7 +762,7 @@ function AdminModerationPageContent() {
     return `${Math.round(avgMinutes / 1440)} days`;
   };
 
-  const fetchModerationData = useCallback(async () => {
+  const fetchModerationData = useCallback(async (isActive = () => true) => {
     try {
       // Fetch pending posts
       const { data: pending, error: pendingErr } = await supabase
@@ -774,6 +775,7 @@ function AdminModerationPageContent() {
         .order('created_at', { ascending: false });
       
       if (pendingErr) throw pendingErr;
+      if (!isActive()) return;
       setPendingPosts(pending || []);
       
       // Fetch flagged posts
@@ -787,6 +789,7 @@ function AdminModerationPageContent() {
         .order('created_at', { ascending: false });
       
       if (flaggedErr) throw flaggedErr;
+      if (!isActive()) return;
       setFlaggedPosts(flagged || []);
       
       // Fetch approved/recent posts (last 30 days)
@@ -805,11 +808,13 @@ function AdminModerationPageContent() {
         .limit(50);
       
       if (approvedErr) throw approvedErr;
+      if (!isActive()) return;
       setApprovedPosts(approved || []);
 
       const currentSession = getStoredSession();
       const currentRole = currentSession ? JSON.parse(currentSession).role : '';
       if (currentRole === 'moderator') {
+        if (!isActive()) return;
         setStats({
           pendingCount: pending?.length || 0,
           flaggedCount: flagged?.length || 0,
@@ -831,6 +836,7 @@ function AdminModerationPageContent() {
         .order('created_at', { ascending: false });
       
       if (openErr) throw openErr;
+      if (!isActive()) return;
       setOpenInquiries(open || []);
       
       // Fetch in-progress inquiries
@@ -844,6 +850,7 @@ function AdminModerationPageContent() {
         .order('updated_at', { ascending: false });
       
       if (inProgressErr) throw inProgressErr;
+      if (!isActive()) return;
       setInProgressInquiries(inProgress || []);
       
       // Fetch answered inquiries (last 30 days)
@@ -859,9 +866,11 @@ function AdminModerationPageContent() {
         .limit(50);
       
       if (answeredErr) throw answeredErr;
+      if (!isActive()) return;
       setAnsweredInquiries(answered || []);
       
       // Calculate stats
+      if (!isActive()) return;
       setStats({
         pendingCount: pending?.length || 0,
         flaggedCount: flagged?.length || 0,
@@ -872,34 +881,42 @@ function AdminModerationPageContent() {
 
     } catch (err) {
       console.error('Error fetching moderation data:', err);
-      showToast('Failed to load moderation data', true);
+      if (isActive()) showToast('Failed to load moderation data', true);
     }
   }, [showToast]);
 
   // Fetch moderation data
   useEffect(() => {
+    let active = true;
     const checkAuth = async () => {
       const session = getStoredSession();
       if (!session) {
-        router.push('/info/login');
+        if (active) router.push('/info/login');
         return;
       }
       const userData = JSON.parse(session);
       if (!hasAdminAccess(userData.role)) {
-        router.push('/info/admin/dashboard');
+        if (active) router.push('/info/admin/dashboard');
         return;
       }
+      if (!active) return;
       setUser(userData);
       try {
-        await Promise.all([loadModerationState(), fetchModerationData()]);
+        await Promise.all([
+          loadModerationState(() => active),
+          fetchModerationData(() => active),
+        ]);
       } catch (error) {
         console.error('Moderation data load failed:', error);
-        showToast(error.message || 'Failed to load moderation data.', true);
+        if (active) showToast(error.message || 'Failed to load moderation data.', true);
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     };
     checkAuth();
+    return () => {
+      active = false;
+    };
   }, [fetchModerationData, loadModerationState, router, showToast]);
 
   // Approve a post
@@ -1370,7 +1387,7 @@ function AdminModerationPageContent() {
                 {getFilteredPosts(pendingPosts).length > 0 ? (
                   getFilteredPosts(pendingPosts).map((post) => (
                     <div key={post.id} className="p-4 hover:bg-gray-50 transition-colors">
-                      <div className="flex items-start gap-4">
+                      <div className="flex flex-wrap items-start gap-4">
                         {/* Checkbox for bulk select */}
                         {bulkSelectMode && (
                           <input
@@ -1393,7 +1410,7 @@ function AdminModerationPageContent() {
                         </div>
                         
                         {/* Content */}
-                        <div className="flex-1 min-w-0">
+                        <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2 flex-wrap mb-1">
                             <span className="font-medium text-gray-900">{post.user?.full_name || post.user?.email}</span>
                             <span className="text-xs text-gray-400">{new Date(post.created_at).toLocaleString()}</span>
@@ -1422,34 +1439,34 @@ function AdminModerationPageContent() {
                               )}
                             </div>
                           )}
-                          <div className="flex gap-2 mt-2">
-                            <button
-                              onClick={() => handleApprovePost(post)}
-                              disabled={processing}
-                              className="px-3 py-1.5 bg-green-600 text-white rounded-full text-xs hover:bg-green-700 disabled:opacity-50 flex items-center gap-1"
-                            >
-                              Approve
-                            </button>
-                            <button
-                              onClick={() => {
-                                setPostToReject(post);
-                                setShowRejectionModal(true);
-                              }}
-                              disabled={processing}
-                              className="px-3 py-1.5 bg-red-600 text-white rounded-full text-xs hover:bg-red-700 disabled:opacity-50 flex items-center gap-1"
-                            >
-                              Reject
-                            </button>
-                            <button
-                              onClick={() => {
-                                setSelectedPost(post);
-                                setShowPostModal(true);
-                              }}
-                              className="px-3 py-1.5 border border-gray-300 rounded-full text-xs hover:bg-gray-50"
-                            >
-                              View Details
-                            </button>
-                          </div>
+                        </div>
+                        <div className="flex w-full flex-wrap gap-2 xl:w-auto xl:justify-end xl:self-center">
+                          <button
+                            onClick={() => handleApprovePost(post)}
+                            disabled={processing}
+                            className="px-3 py-1.5 bg-green-600 text-white rounded-full text-xs hover:bg-green-700 disabled:opacity-50 flex items-center gap-1"
+                          >
+                            Approve
+                          </button>
+                          <button
+                            onClick={() => {
+                              setPostToReject(post);
+                              setShowRejectionModal(true);
+                            }}
+                            disabled={processing}
+                            className="px-3 py-1.5 bg-red-600 text-white rounded-full text-xs hover:bg-red-700 disabled:opacity-50 flex items-center gap-1"
+                          >
+                            Reject
+                          </button>
+                          <button
+                            onClick={() => {
+                              setSelectedPost(post);
+                              setShowPostModal(true);
+                            }}
+                            className="px-3 py-1.5 border border-gray-300 rounded-full text-xs hover:bg-gray-50"
+                          >
+                            View Details
+                          </button>
                         </div>
                       </div>
                     </div>
@@ -1535,11 +1552,9 @@ function AdminModerationPageContent() {
                 <div className="divide-y divide-gray-100 max-h-96 overflow-y-auto">
                   {approvedPosts.slice(0, 10).map((post) => (
                     <div key={post.id} className="p-3 hover:bg-gray-50">
-                      <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 bg-green-100 rounded-full flex items-center justify-center text-sm">
-                          Approved
-                        </div>
-                        <div className="flex-1 min-w-0">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <AdminBadge tone="success" className="shrink-0">Approved</AdminBadge>
+                        <div className="min-w-0 flex-1">
                           <p className="font-medium text-gray-800 text-sm truncate">{post.title}</p>
                           <p className="text-xs text-gray-400">
                             By {post.user?.full_name || 'User'} • {new Date(post.created_at).toLocaleDateString()}
@@ -1550,7 +1565,7 @@ function AdminModerationPageContent() {
                             setSelectedPost(post);
                             setShowPostModal(true);
                           }}
-                          className="text-xs text-blue-600"
+                          className="shrink-0 text-xs text-blue-600"
                         >
                           View
                         </button>
