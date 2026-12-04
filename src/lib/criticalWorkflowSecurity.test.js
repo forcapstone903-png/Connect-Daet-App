@@ -458,12 +458,14 @@ test('follower post notifications are sent only by publication workflows', () =>
   const createBlogRoute = read('src', 'app', '(subsystems)', 'info', 'api', 'user', 'blogs', 'route.js')
   const updateBlogRoute = read('src', 'app', '(subsystems)', 'info', 'api', 'user', 'blogs', '[id]', 'route.js')
   const approveBlogRoute = read('src', 'app', '(subsystems)', 'info', 'api', 'admin', 'blogs', '[id]', 'route.js')
+  const moderateCommunityPostRoute = read('src', 'app', '(subsystems)', 'info', 'api', 'admin', 'moderation', 'route.js')
 
   assert.match(activityRoute, /if \(activityType !== 'new_post'\)/)
   assert.doesNotMatch(activityRoute, /if \(activityType === 'new_post'\) \{\s*const \{ data: followers/)
   assert.match(createBlogRoute, /if \(moderation\?\.auto_published\)[\s\S]*?notifyFollowers[\s\S]*?authorId: moderation\.created_by \|\| userId/)
   assert.match(updateBlogRoute, /if \(moderation\?\.auto_published\)[\s\S]*?notifyFollowers[\s\S]*?authorId: moderation\.created_by \|\| userId/)
   assert.match(approveBlogRoute, /if \(action === 'approve' && data\?\.created_by\)[\s\S]*?notifyFollowers/)
+  assert.match(moderateCommunityPostRoute, /if \(decision === 'approve' && tableName === 'info_user_posts' && submissionAuthorId\)[\s\S]*?notifyFollowers\(client, \{[\s\S]*?link: `\/info\/user\/posts\/\$\{submissionId\}`[\s\S]*?visibility: submission\.visibility/)
 })
 
 test('posting-rate limits count submissions and exclude unsent drafts', () => {

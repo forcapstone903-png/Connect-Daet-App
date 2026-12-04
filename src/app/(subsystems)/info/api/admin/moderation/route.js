@@ -13,6 +13,7 @@ import { decodeReviewText } from '@/lib/reviewText'
 import { notifyUserRecipients } from '@/lib/userNotificationDelivery.mjs'
 import { notifyAdministrators } from '@/lib/adminNotifications'
 import { getPostImages, getPostVideos } from '@/lib/postMedia'
+import { notifyFollowers } from '@/lib/notificationAudience'
 import {
   sendRestrictionLiftedEmail,
 } from '@/lib/moderatorReviewEmail'
@@ -788,9 +789,12 @@ export async function PATCH(request) {
         return respond({ success: false, message: 'Provide a valid submission decision and reason.' }, 400)
       }
       const authorField = tableName === 'forum_threads' ? 'created_by' : 'user_id'
+      const submissionColumns = tableName === 'info_user_posts'
+        ? 'id, user_id, title, visibility'
+        : `id, ${authorField}`
       const currentStatuses = tableName === 'info_user_posts' ? ['pending', 'flagged'] : ['pending']
       const { data: submission, error: submissionError } = await client.from(tableName)
-        .select(`id, ${authorField}`)
+        .select(submissionColumns)
         .eq('id', submissionId)
         .in('status', currentStatuses)
         .maybeSingle()
@@ -806,6 +810,18 @@ export async function PATCH(request) {
       if (!data) return respond({ success: false, message: 'This submission is no longer pending.' }, 409)
       await writeAudit(client, actorId, `${decision}-submission`, tableName, submissionId, { reason })
       const submissionAuthorId = submission[authorField]
+      if (decision === 'approve' && tableName === 'info_user_posts' && submissionAuthorId) {
+        await notifyFollowers(client, {
+          authorId: submissionAuthorId,
+          type: 'post',
+          link: `/info/user/posts/${submissionId}`,
+          postId: submissionId,
+          title: 'New post from someone you follow',
+          actionText: 'published a new post',
+          subject: submission.title || 'a community post',
+          visibility: submission.visibility || 'public',
+        })
+      }
       if (submissionAuthorId) {
         const { error: notificationError } = await client.from('info_notifications').insert({
           user_id: submissionAuthorId,
