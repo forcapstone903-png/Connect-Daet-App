@@ -5,8 +5,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useAuth } from '../../context/AuthContext';
-import { usePasswordStrength } from '../../hooks/usePasswordStrength';
-import PasswordStrength from '../components/PasswordStrength';
+import { usePasswordStrength } from '../hooks/usePasswordStrength';
 import SocialLoginButtons from '../components/SocialLoginButtons';
 import AuthLayout from '../components/AuthLayout';
 

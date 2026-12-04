@@ -3,7 +3,7 @@
 
 import { useState } from 'react';
 import { useAuth } from '../../context/AuthContext';
-import { usePasswordStrength } from '../../hooks/usePasswordStrength';
+import { usePasswordStrength } from '../hooks/usePasswordStrength';
 
 export default function ChangePasswordForm() {
   const { updatePassword } = useAuth();

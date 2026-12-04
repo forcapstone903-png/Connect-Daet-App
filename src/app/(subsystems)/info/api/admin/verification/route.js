@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
 import { authorizeAdminApi } from '@/lib/adminApiAuth'
+import { getAccountVerificationChecks } from '@/lib/accountVerification.mjs'
 import { isValidUuid } from '@/lib/uuid'
 import { notifyUserRecipients } from '@/lib/userNotificationDelivery.mjs'
 
@@ -34,12 +35,71 @@ function isVerificationModerator(role) {
 async function loadUsers(client, userIds) {
   const ids = [...new Set(userIds.filter(Boolean))]
   if (!ids.length) return new Map()
-  const { data, error } = await client
-    .from('info_users')
-    .select('id, full_name, email, user_type, status, created_at')
-    .in('id', ids)
-  if (error) throw error
-  return new Map((data || []).map((user) => [user.id, user]))
+  const [usersResult, profilesResult] = await Promise.all([
+    client.from('info_users')
+      .select('id, full_name, email, user_type, status, profile_image_url, created_at')
+      .in('id', ids),
+    client.from('profiles')
+      .select('user_id, profile_image_url, cover_photo_url')
+      .in('user_id', ids),
+  ])
+  if (usersResult.error) throw usersResult.error
+  if (profilesResult.error) throw profilesResult.error
+  const profilesByUser = new Map((profilesResult.data || []).map((profile) => [profile.user_id, profile]))
+  return new Map((usersResult.data || []).map((user) => {
+    const profile = profilesByUser.get(user.id) || {}
+    return [user.id, {
+      ...user,
+      profile_image_url: user.profile_image_url || profile.profile_image_url || null,
+      cover_photo_url: profile.cover_photo_url || null,
+    }]
+  }))
+}
+
+async function loadAccountVerificationChecks(client, accounts) {
+  if (!accounts.length) return new Map()
+
+  const userIds = accounts.map((user) => user.id)
+  const now = new Date().toISOString()
+  const [profilesResult, restrictionsResult, warningCounts] = await Promise.all([
+    client.from('profiles')
+      .select('user_id, full_name, bio, city, country, profile_image_url, cover_photo_url')
+      .in('user_id', userIds),
+    client.from('admin_user_bans')
+      .select('user_id')
+      .in('user_id', userIds)
+      .is('lifted_at', null)
+      .or(`expires_at.is.null,expires_at.gt.${now}`),
+    Promise.all(accounts.map(async (user) => {
+      const { count, error } = await client.from('user_warnings')
+        .select('id', { count: 'exact', head: true })
+        .eq('user_id', user.id)
+      if (error) throw error
+      return [user.id, count || 0]
+    })),
+  ])
+  if (profilesResult.error) throw profilesResult.error
+  if (restrictionsResult.error) throw restrictionsResult.error
+
+  const profilesByUser = new Map((profilesResult.data || []).map((profile) => [profile.user_id, profile]))
+  const restrictedUserIds = new Set((restrictionsResult.data || []).map((restriction) => restriction.user_id))
+  const warningCountByUser = new Map(warningCounts)
+  const nowMs = Date.now()
+
+  return new Map(accounts.map((user) => {
+    const createdAt = Date.parse(user.created_at)
+    const accountAgeDays = Number.isFinite(createdAt)
+      ? Math.max(0, Math.floor((nowMs - createdAt) / 86400000))
+      : 0
+    const checks = getAccountVerificationChecks({
+      user,
+      profile: profilesByUser.get(user.id) || {},
+      accountAgeDays,
+      hasActiveRestriction: restrictedUserIds.has(user.id),
+      warningCount: warningCountByUser.get(user.id) || 0,
+    })
+    return [user.id, checks]
+  }))
 }
 
 export async function GET(request) {
@@ -95,7 +155,7 @@ export async function GET(request) {
       const pattern = `%${search}%`
       const queryAccounts = (pageNumber) => {
         let query = client.from('info_users')
-          .select('id, full_name, email, user_type, status, created_at', { count: 'exact' })
+          .select('id, full_name, email, email_verified, bio, city, country, user_type, status, profile_image_url, created_at', { count: 'exact' })
         if (search) query = query.or(`full_name.ilike.${pattern},email.ilike.${pattern}`)
         return query
           .order('created_at', { ascending: false })
@@ -119,12 +179,20 @@ export async function GET(request) {
         : { data: [], error: null }
       if (trustError) throw trustError
       const trustByUser = new Map((trustProfiles || []).map((profile) => [profile.user_id, profile]))
+      const verificationChecksByUser = await loadAccountVerificationChecks(client, accounts)
 
       return respond({
         success: true,
         accounts: accounts.map((user) => ({
-          ...user,
+          id: user.id,
+          full_name: user.full_name,
+          email: user.email,
+          user_type: user.user_type,
+          status: user.status,
+          profile_image_url: user.profile_image_url,
+          created_at: user.created_at,
           trust: trustByUser.get(user.id) || { is_verified: false, auto_publish_override: false },
+          verificationChecks: verificationChecksByUser.get(user.id) || [],
         })),
         pagination: { page: currentPage, pageSize, total, pageCount },
       })
@@ -169,7 +237,7 @@ export async function PATCH(request) {
         p_reviewer_id: actorId,
         p_decision: decision,
         p_review_notes: reviewNotes,
-        p_auto_publish_override: body.autoPublishOverride !== false,
+        p_auto_publish_override: body.autoPublishOverride === true,
       })
       if (error) throw error
       if (!data?.completed) return respond({ success: false, message: 'This application has already been reviewed.' }, 409)

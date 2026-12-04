@@ -7,6 +7,7 @@ import Link from 'next/link';
 import sanitizeHtml from 'sanitize-html'
 import { supabase } from '@/lib/supabase';
 import AdminSidebar from '@/app/(subsystems)/info/components/AdminSidebar';
+import AdminAvatar from '@/app/(subsystems)/info/components/admin/AdminAvatar';
 import { AdminBadge, AdminPageHeader, AdminPageSkeleton, AdminPanelSkeleton } from '@/app/(subsystems)/info/components/admin';
 import { Icon } from '@/app/(subsystems)/info/components/Icon';
 import { hasAdminAccess } from '@/lib/adminRoles'
@@ -1618,8 +1619,17 @@ function AdminModerationPageContent() {
             <section className="rounded-2xl border border-sky-200 bg-white p-5 shadow-sm">
               <h2 className="text-lg font-semibold text-gray-800">Low-risk auto-publishing</h2>
               <p className="mt-1 text-sm text-gray-500">
-                This policy covers Stories, Community posts, and Forum topics. Only submissions that pass every configured content and media check can publish automatically. Missing checks, flags, reports, or unmet trust requirements always keep submissions unpublished for review.
+                This policy covers Stories, Community posts, and Forum topics. An account must be verified with Trusted auto-publishing enabled, and each submission must pass the active policy and safety checks. Missing checks, flags, reports, or unmet requirements keep submissions unpublished for review.
               </p>
+              <details className="mt-3 rounded-xl border border-sky-100 bg-sky-50 p-3 text-sm text-slate-700">
+                <summary className="cursor-pointer font-semibold">Auto-publishing eligibility requirements</summary>
+                <ul className="mt-2 list-disc space-y-1 pl-5">
+                  <li>The site auto-publishing policy is enabled and the submission is low risk (score below 30) with no critical signals.</li>
+                  <li>All content and media checks must complete and pass; flagged or unscannable media requires review.</li>
+                  <li>There must be no valid reports, and the account must stay within the configured rejection, violation, and recent-post limits.</li>
+                  <li>Verified + Trusted auto-publishing bypasses only minimum account-age and previously-approved-post thresholds; it does not bypass safety or report checks.</li>
+                </ul>
+              </details>
               <label className="mt-4 flex items-start gap-3 text-sm font-medium text-gray-700">
                 <input
                   type="checkbox"
@@ -1987,16 +1997,31 @@ function AdminModerationPageContent() {
                     <div className="mt-4 space-y-3">
                       {verificationApplications.map((application) => {
                         const applicant = application.user || {};
-                        const grantAutoPublish = verificationOverrides[application.id] ?? true;
+                        const grantAutoPublish = verificationOverrides[application.id] ?? false;
                         return (
                           <article key={application.id} className="rounded-xl border border-gray-200 p-4">
+                            {applicant.cover_photo_url ? (
+                              <div className="mb-3 overflow-hidden rounded-lg">
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={applicant.cover_photo_url}
+                                  alt={`${applicant.full_name || 'Applicant'} cover photo`}
+                                  className="h-28 w-full object-cover"
+                                />
+                              </div>
+                            ) : (
+                              <p className="mb-3 rounded-lg bg-amber-50 p-3 text-xs text-amber-800">No cover photo was provided.</p>
+                            )}
                             <div className="flex flex-wrap items-start justify-between gap-3">
-                              <div>
-                                <p className="font-semibold text-gray-900">{applicant.full_name || applicant.email || 'Community member'}</p>
-                                <p className="mt-1 text-xs text-gray-500">
-                                  {applicant.email || 'Email unavailable'} · Account {applicant.status || 'unknown'} ·
-                                  {' '}Joined {applicant.created_at ? new Date(applicant.created_at).toLocaleDateString() : 'unknown'}
-                                </p>
+                              <div className="flex min-w-0 items-center gap-3">
+                                <AdminAvatar user={applicant} size={44} />
+                                <div className="min-w-0">
+                                  <p className="font-semibold text-gray-900">{applicant.full_name || applicant.email || 'Community member'}</p>
+                                  <p className="mt-1 text-xs text-gray-500">
+                                    {applicant.email || 'Email unavailable'} · Account {applicant.status || 'unknown'} ·
+                                    {' '}Joined {applicant.created_at ? new Date(applicant.created_at).toLocaleDateString() : 'unknown'}
+                                  </p>
+                                </div>
                               </div>
                               <p className="text-xs text-gray-500">Applied {new Date(application.submitted_at).toLocaleString()}</p>
                             </div>
@@ -2043,7 +2068,7 @@ function AdminModerationPageContent() {
                 <section className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm">
                   <h2 className="text-lg font-semibold text-gray-800">Individual account trust</h2>
                   <p className="mt-1 text-sm text-gray-600">
-                    Browse accounts or search by name or email to adjust badges and low-risk auto-publishing eligibility.
+                    Browse accounts or search by name or email to adjust badges and low-risk auto-publishing eligibility. Each account shows its own verification checks below.
                   </p>
                   <form
                     className="mt-4 flex flex-wrap gap-2"
@@ -2083,9 +2108,12 @@ function AdminModerationPageContent() {
                           return (
                             <article key={account.id} className="rounded-xl border border-gray-200 p-4">
                               <div className="flex flex-wrap items-start justify-between gap-3">
-                                <div>
-                                  <p className="font-semibold text-gray-900">{account.full_name || account.email || 'Community member'}</p>
-                                  <p className="text-xs text-gray-500">{account.email || 'Email unavailable'} · {account.status}</p>
+                                <div className="flex min-w-0 items-center gap-3">
+                                  <AdminAvatar user={account} size={44} />
+                                  <div className="min-w-0">
+                                    <p className="break-words font-semibold text-gray-900">{account.full_name || account.email || 'Community member'}</p>
+                                    <p className="break-all text-xs text-gray-500">{account.email || 'Email unavailable'} · {account.status}</p>
+                                  </div>
                                 </div>
                                 <button
                                   type="button"
@@ -2126,6 +2154,29 @@ function AdminModerationPageContent() {
                                   />
                                   Trusted auto-publishing
                                 </label>
+                              </div>
+                              <p className="mt-2 text-xs text-gray-500">
+                                Account-level status: {trust.isVerified ? 'Verified' : 'Not verified'} · {trust.autoPublishOverride ? 'Trusted auto-publishing enabled' : 'Trusted auto-publishing disabled'}. Enabling trust does not guarantee a post will publish automatically; the global policy and every content, media, report, history, and rate check still apply.
+                              </p>
+                              <div className="mt-3 rounded-lg border border-gray-200 bg-gray-50 p-3">
+                                <p className="text-xs font-semibold text-gray-700">This account’s self-service verification checks</p>
+                                {account.verificationChecks?.length ? (
+                                  <ul className="mt-2 grid gap-x-4 gap-y-1 text-xs sm:grid-cols-2">
+                                    {account.verificationChecks.map((check) => (
+                                      <li key={check.id} className="flex items-start gap-2">
+                                        <span className={`shrink-0 font-semibold ${check.passed ? 'text-emerald-700' : 'text-amber-700'}`}>
+                                          {check.passed ? 'Passed' : 'Not met'}
+                                        </span>
+                                        <span className="text-gray-600">{check.label}</span>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                ) : (
+                                  <p className="mt-1 text-xs text-amber-700">Verification checks are unavailable for this account.</p>
+                                )}
+                                <p className="mt-2 text-xs text-gray-500">
+                                  All eight checks are required before the account can apply for self-service verification. Trusted auto-publishing is separate and each post must still pass the global policy and safety checks.
+                                </p>
                               </div>
                             </article>
                           );

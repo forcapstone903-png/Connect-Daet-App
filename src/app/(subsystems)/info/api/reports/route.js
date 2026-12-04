@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import { getServerSession } from '@/lib/serverAuth'
 import { clientIp, consumeRateLimit } from '@/lib/rateLimit'
 import { notifyAdministrators, notifyModerators } from '@/lib/adminNotifications'
+import { isValidReportDetails, normalizeReportDetails } from '@/lib/reportDetails.mjs'
 import {
   buildReportedContentSnapshot,
   getReportedContentContextSource,
@@ -47,15 +48,14 @@ export async function POST(request) {
   try {
     body = await request.json()
   } catch {
-    return respond({ success: false, message: 'A report reason is required.' }, 400)
+    return respond({ success: false, message: 'A report reason and explanation are required.' }, 400)
   }
   const tableName = String(body?.itemTable || '')
   const source = getReportableContentSource(tableName)
   const itemId = String(body?.itemId || '').trim()
-  const reason = String(body?.reason || '').trim()
-  const description = String(body?.description || '').trim()
-  if (!source || !itemId || !reason || reason.length > 120 || description.length > 2000) {
-    return respond({ success: false, message: 'Provide a valid report reason and content item.' }, 400)
+  const { reason, description } = normalizeReportDetails(body?.reason, body?.description)
+  if (!source || !itemId || !isValidReportDetails({ reason, description })) {
+    return respond({ success: false, message: 'Choose a report reason and explain the issue in at least 20 characters.' }, 400)
   }
 
   let itemResult = await client
@@ -107,7 +107,7 @@ export async function POST(request) {
   const { data, error } = await client.from('info_moderation').insert({
     report_type: reportType,
     reason,
-    description: description || null,
+    description,
     severity: 'medium',
     reported_by: reporterId,
     reported_user_id: reportedUserId,

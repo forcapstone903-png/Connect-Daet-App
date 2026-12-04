@@ -14,10 +14,14 @@ export function getAccountVerificationChecks({
   const city = firstNonEmptyText(profile.city, user.city)
   const country = firstNonEmptyText(profile.country, user.country)
   const profileComplete = Boolean(fullName && bio && (city || country))
+  const profilePictureAdded = Boolean(firstNonEmptyText(user.profile_image_url, profile.profile_image_url))
+  const coverPhotoAdded = Boolean(firstNonEmptyText(profile.cover_photo_url))
 
   return [
     { id: 'active-account', label: 'Account is active', passed: user.status === 'active' },
     { id: 'email-verified', label: 'Email address is verified', passed: user.email_verified === true },
+    { id: 'profile-picture', label: 'Profile picture is set', passed: profilePictureAdded },
+    { id: 'cover-photo', label: 'Cover photo is set', passed: coverPhotoAdded },
     { id: 'profile-complete', label: 'Profile has a name, bio, and location', passed: profileComplete },
     { id: 'account-age', label: 'Account is at least 7 days old', passed: Number(accountAgeDays) >= 7 },
     { id: 'no-restriction', label: 'No active posting restriction', passed: hasActiveRestriction !== true },

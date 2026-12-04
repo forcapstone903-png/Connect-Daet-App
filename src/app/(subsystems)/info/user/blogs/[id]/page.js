@@ -38,6 +38,7 @@ import SocialActionBar from '@/app/(subsystems)/info/components/user/SocialActio
 import PostMediaCarousel from '@/app/(subsystems)/info/components/user/PostMediaCarousel'
 import BlogReadingProgress from '@/app/(subsystems)/info/components/user/BlogReadingProgress'
 import UserTopHeader from '@/app/(subsystems)/info/components/user/UserTopHeader'
+import ReportFormDialog from '@/app/(subsystems)/info/components/user/ReportFormDialog'
 import { getPostImages } from '@/lib/postMedia'
 
 const STORAGE_KEYS = {
@@ -175,6 +176,7 @@ export default function BlogDetailPage() {
   const [deletingCommentId, setDeletingCommentId] = useState(null)
   const [commentModifying, setCommentModifying] = useState(false)
   const [menuCommentId, setMenuCommentId] = useState(null)
+  const [reportTarget, setReportTarget] = useState(null)
   const [visibleComments, setVisibleComments] = useState(INITIAL_COMMENTS)
   const [visibleReplies, setVisibleReplies] = useState({})
   const [expandedReplies, setExpandedReplies] = useState({})
@@ -851,32 +853,33 @@ export default function BlogDetailPage() {
     }
   }
 
-  const handleReportComment = async (comment) => {
+  const handleReportComment = (comment) => {
     if (!userId || !comment?.id || comment.user_id === userId) return
+    setMenuCommentId(null)
+    setReportTarget(comment)
+  }
 
-    const reason = window.prompt('Why are you reporting this comment?', 'Inappropriate content')?.trim()
-    if (!reason) return
-
-    const response = await fetch('/info/api/reports', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        reportType: 'comment',
-        reason,
-        itemId: comment.id,
-        itemTable: 'info_comments',
-      }),
-    })
-
-    const result = await response.json()
-    if (!response.ok || !result.success) {
-      console.error('Comment report failed:', result.message)
-      alert('Unable to submit this report right now.')
-      return
+  const submitBlogCommentReport = async ({ reason, description }) => {
+    try {
+      const response = await fetch('/info/api/reports', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reportType: 'comment',
+          reason,
+          description,
+          itemId: reportTarget.id,
+          itemTable: 'info_comments',
+        }),
+      })
+      const result = await response.json()
+      if (!response.ok || !result.success) throw new Error(result.message || 'Unable to submit this report.')
+      setReportTarget(null)
+    } catch (error) {
+      console.error('Comment report failed:', error)
+      throw error
     }
-
-    alert('Thanks. Your report was submitted for review.')
   }
 
   const handleOpenComments = () => {
@@ -1157,6 +1160,13 @@ export default function BlogDetailPage() {
             ))}
           </div>
         </div>
+        {reportTarget && (
+          <ReportFormDialog
+            subject="comment"
+            onClose={() => setReportTarget(null)}
+            onSubmit={submitBlogCommentReport}
+          />
+        )}
       </main>
     )
   }

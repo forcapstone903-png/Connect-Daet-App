@@ -62,13 +62,13 @@ const shareOptions = [
   {
     id: 'blog',
     title: 'Story / Blog',
-    description: 'Share a travel story, guide, or local discovery for administrator review.',
+    description: 'Share a travel story, guide, or local discovery. Trusted posts may publish automatically after safety checks.',
     icon: BookOpenText,
   },
   {
     id: 'community_post',
     title: 'Community Post',
-    description: 'Share a post with the community. New posts and edits are reviewed before appearing.',
+    description: 'Share with the community. Trusted posts may publish automatically after safety checks.',
     icon: MessageSquare,
   },
   {
@@ -90,6 +90,7 @@ const shareOptions = [
     icon: MessageSquare,
   },
 ]
+const TRUSTED_AUTO_PUBLISH_TYPES = new Set(['blog', 'community_post', 'forum'])
 
 function plainTextFromHtml(html) {
   return String(html || '')
@@ -188,6 +189,9 @@ function CreateBlogPageContent() {
   const [form, setForm] = useState(EMPTY_FORM)
   const [session, setSession] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [verificationStatus, setVerificationStatus] = useState(null)
+  const [verificationStatusLoading, setVerificationStatusLoading] = useState(true)
+  const [verificationStatusError, setVerificationStatusError] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [success, setSuccess] = useState(false)
   const [shareType, setShareType] = useState(() => (
@@ -283,6 +287,36 @@ function CreateBlogPageContent() {
 
     getSession()
   }, [])
+
+  useEffect(() => {
+    if (!session?.user?.id) return undefined
+
+    let active = true
+    fetch('/info/api/user/verification', { cache: 'no-store' })
+      .then(async (response) => {
+        const result = await response.json()
+        if (!response.ok || !result.success) {
+          throw new Error(result.message || 'Unable to load account verification status.')
+        }
+        return result
+      })
+      .then((result) => {
+        if (active) setVerificationStatus(result)
+      })
+      .catch((error) => {
+        if (active) {
+          setVerificationStatus(null)
+          setVerificationStatusError(error.message || 'Unable to load account verification status.')
+        }
+      })
+      .finally(() => {
+        if (active) setVerificationStatusLoading(false)
+      })
+
+    return () => {
+      active = false
+    }
+  }, [session?.user?.id])
 
   useEffect(() => {
     if (!mobileSettingsOpen) return undefined
@@ -672,7 +706,7 @@ function CreateBlogPageContent() {
             activityType: 'new_post',
             entityType: 'blog',
             entityId: savedId,
-            description: `Submitted a blog post for approval: ${payload.title}`,
+            description: `Submitted a blog post: ${payload.title}`,
             metadata: { contentTitle: payload.title, ownerUserId: session.user.id },
           }).catch((activityError) => console.warn('Blog activity tracking failed:', activityError))
         }
@@ -946,13 +980,68 @@ function CreateBlogPageContent() {
             )}
 
             <details className="content-studio-section">
-              <summary>Publish settings</summary>
-              {shareType === 'blog' ? (
-                <p className="text-xs leading-5 text-slate-500">
-                  Your story will be reviewed by an administrator before it becomes public. Use Save draft to keep it private.
-                </p>
+              <summary className="flex flex-wrap items-center justify-between gap-2">
+                <span>Publish settings</span>
+                {TRUSTED_AUTO_PUBLISH_TYPES.has(shareType) && (
+                  <span className="text-xs font-medium text-slate-500" aria-live="polite">
+                    {verificationStatusLoading
+                      ? 'Checking trust status…'
+                      : verificationStatusError
+                        ? 'Trust status unavailable'
+                        : verificationStatus?.isVerified && verificationStatus?.autoPublishOverride
+                          ? 'Trusted auto-publishing enabled'
+                          : 'Trusted auto-publishing not enabled'}
+                  </span>
+                )}
+              </summary>
+              {TRUSTED_AUTO_PUBLISH_TYPES.has(shareType) ? (
+                <div className="space-y-3 text-xs leading-5 text-slate-600">
+                  <div className="rounded-lg border border-sky-100 bg-sky-50 p-3" aria-live="polite">
+                    <p className="font-semibold text-slate-800">Your account status</p>
+                    {verificationStatusLoading ? (
+                      <p>Checking whether your account is verified and trusted for auto-publishing…</p>
+                    ) : verificationStatusError ? (
+                      <p role="alert">
+                        {verificationStatusError} Your submission will still be checked by the server before publication.
+                      </p>
+                    ) : verificationStatus?.isVerified && verificationStatus?.autoPublishOverride ? (
+                      <p>Your account is verified and trusted for auto-publishing. Each post must still qualify; this does not guarantee automatic publication.</p>
+                    ) : verificationStatus?.isVerified ? (
+                      <p>Your account is verified, but trusted auto-publishing is not enabled. Your posts follow the normal review process.</p>
+                    ) : (
+                      <p>
+                        Trusted auto-publishing is not enabled for your account yet.
+                        {verificationStatus?.staffManaged ? ' A moderator currently manages verification for this account.' : ' Complete the account checks in Settings and submit an application for moderator review.'}
+                      </p>
+                    )}
+                  </div>
+                  <p>
+                    To apply for a verified badge, your account needs an active status, verified email, profile picture and cover, a profile with your name, bio, and location, at least 7 days of account age, no active posting restriction, and no prior moderation warnings. A moderator reviews the application.
+                  </p>
+                  <p>
+                    Auto-publishing also requires the site policy to be enabled, a low-risk result, all content and media checks to pass, no valid reports, and the configured rejection, violation, and posting-rate limits to be met. Trusted status bypasses only minimum account-age and approved-post thresholds, never safety checks.
+                  </p>
+                  {verificationStatus?.checks?.length ? (
+                    <div>
+                      <p className="font-semibold text-slate-700">Your account verification checklist</p>
+                      <ul className="mt-1 grid gap-x-4 gap-y-1 sm:grid-cols-2">
+                        {verificationStatus.checks.map((check) => (
+                          <li key={check.id} className={check.passed ? 'text-emerald-700' : 'text-amber-700'}>
+                            {check.passed ? 'Passed: ' : 'Needs attention: '}{check.label}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
+                  <Link href="/info/user/settings" className="inline-flex font-semibold text-sky-700 underline underline-offset-2">
+                    View account verification settings
+                  </Link>
+                  {shareType === 'blog' && <p>Use Save draft to keep your story private.</p>}
+                </div>
               ) : (
-                <p className="text-xs leading-5 text-slate-500">Review your {shareType === 'forum' ? 'discussion' : shareType === 'event' ? 'event proposal' : 'feedback'} before sending.</p>
+                <p className="text-xs leading-5 text-slate-500">
+                  {shareType === 'event' ? 'Event suggestions require administrator approval before they are published.' : 'Feedback is sent to the Daet team for review.'}
+                </p>
               )}
             </details>
           </div>
@@ -972,7 +1061,7 @@ function CreateBlogPageContent() {
                 className="content-studio-action-primary"
               >
                 <Send className="h-4 w-4" />
-                {submitting ? 'Submitting…' : 'Submit for approval'}
+                {submitting ? 'Submitting…' : shareType === 'event' ? 'Submit event for approval' : 'Submit'}
               </button>
             </div>
           </div>
@@ -1090,7 +1179,7 @@ function CreateBlogPageContent() {
                 className="content-studio-action-primary"
               >
                 <Send className="h-4 w-4" />
-                <span>{shareType === 'event' ? 'Submit event for approval' : 'Submit for approval'}</span>
+                <span>{shareType === 'event' ? 'Submit event for approval' : 'Submit'}</span>
               </button>
               <details className="content-studio-event-info">
                 <summary className="content-studio-icon-action" aria-label="Event publishing information" title="Event publishing information">

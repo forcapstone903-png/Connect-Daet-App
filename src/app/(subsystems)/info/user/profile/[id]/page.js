@@ -40,6 +40,7 @@ import {
   getStoredSessionObject,
 } from "@/lib/authCookies";
 import { notifyToast } from "@/lib/toast.mjs";
+import ReportFormDialog from "@/app/(subsystems)/info/components/user/ReportFormDialog";
 import {
   invalidateCachePrefix,
 } from "@/lib/cache";
@@ -230,7 +231,7 @@ export default function PublicProfilePage() {
   const [followRequestPending, setFollowRequestPending] = useState(false);
   const [isBlocked, setIsBlocked] = useState(false);
   const [blockLoading, setBlockLoading] = useState(false);
-  const [reportingProfile, setReportingProfile] = useState(false);
+  const [reportDialogOpen, setReportDialogOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [followLoading, setFollowLoading] = useState(false);
   const [error, setError] = useState("");
@@ -539,16 +540,16 @@ export default function PublicProfilePage() {
     }
   };
 
-  const reportProfile = async () => {
+  const reportProfile = () => {
     setMenuOpen(false);
     if (!viewerId || viewerId === "anonymous") {
       showNotice("Please log in to report this account.", "error");
       return;
     }
-    const reason = window.prompt("Why are you reporting this account?")?.trim();
-    if (!reason) return;
+    setReportDialogOpen(true);
+  };
 
-    setReportingProfile(true);
+  const submitProfileReport = async ({ reason, description }) => {
     try {
       const response = await fetch("/info/api/reports", {
         method: "POST",
@@ -557,6 +558,7 @@ export default function PublicProfilePage() {
         body: JSON.stringify({
           reportType: "account",
           reason,
+          description,
           itemId: profileId,
           itemTable: "info_users",
         }),
@@ -565,12 +567,9 @@ export default function PublicProfilePage() {
       if (!response.ok || !result.success) {
         throw new Error(result.message || "Unable to submit this account report.");
       }
-      showNotice("Thank you. The account was reported for review.");
     } catch (reportError) {
       console.error("Account report submission failed:", reportError);
-      showNotice(reportError?.message || "Unable to report this account right now.", "error");
-    } finally {
-      setReportingProfile(false);
+      throw reportError;
     }
   };
 
@@ -774,12 +773,11 @@ export default function PublicProfilePage() {
                             <button
                               type="button"
                               role="menuitem"
-                              onClick={() => void reportProfile()}
-                              disabled={reportingProfile}
-                              className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-60"
+                              onClick={reportProfile}
+                              className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-semibold text-rose-700 hover:bg-rose-50"
                             >
                               <Flag className="h-4 w-4" />
-                              {reportingProfile ? "Submitting report…" : "Report account"}
+                              Report account
                             </button>
                           ) : null}
                           <button
@@ -1215,6 +1213,13 @@ export default function PublicProfilePage() {
           </div>
         </section>
       </div>
+      {reportDialogOpen && (
+        <ReportFormDialog
+          subject="account"
+          onClose={() => setReportDialogOpen(false)}
+          onSubmit={submitProfileReport}
+        />
+      )}
     </main>
   );
 }

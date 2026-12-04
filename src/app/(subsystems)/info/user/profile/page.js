@@ -4,6 +4,7 @@ import { startTransition, useEffect, useMemo, useState } from 'react'
 import Link from 'next/link'
 import {
   Archive,
+  BadgeCheck,
   Briefcase,
   CalendarDays,
   FilePenLine,
@@ -128,6 +129,7 @@ export default function UserProfilePage() {
     points: 0,
     reputation: 0,
     level: 1,
+    is_verified: false,
     created_at: new Date().toISOString(),
   })
   const [profileActionsOpen, setProfileActionsOpen] = useState(false)
@@ -376,6 +378,7 @@ export default function UserProfilePage() {
           points: userData?.points || 0,
           reputation: userData?.points || 0,
           level: userData?.level || 1,
+          is_verified: profileResult.profile?.is_verified === true,
           created_at: userData?.created_at || new Date().toISOString(),
         }
 
@@ -915,6 +918,7 @@ export default function UserProfilePage() {
               <div className="profile-own-identity-copy min-w-0 pb-1">
                 <h1 className="flex flex-wrap items-center gap-1.5 break-words text-xl font-black tracking-tight text-slate-950 sm:text-2xl">
                   {profile.full_name}
+                  {profile.is_verified && <BadgeCheck aria-label="Verified account" className="h-5 w-5 shrink-0 fill-sky-600 text-white" />}
                   {profile.user_type === 'admin' && <ShieldCheck aria-label="Verified account" className="h-4 w-4 shrink-0 text-emerald-500" />}
                 </h1>
                 <p className="mt-1 flex items-center gap-1.5 text-sm text-slate-500"><MapPin className="h-4 w-4 text-sky-600" />{profile.location}</p>

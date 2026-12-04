@@ -2,7 +2,7 @@
 'use client';
 
 import { createContext, useContext, useEffect, useState } from 'react';
-import { supabase, authHelpers } from '../utils/supabase';
+import { supabase } from '@/lib/supabase';
 import { useRouter } from 'next/navigation';
 
 const AuthContext = createContext({});
@@ -10,15 +10,22 @@ const AuthContext = createContext({});
 export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [session, setSession] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(Boolean(supabase));
   const [profile, setProfile] = useState(null);
   const router = useRouter();
 
   useEffect(() => {
+    if (!supabase) {
+      console.error('Authentication service is not configured.');
+      return undefined;
+    }
+
     // Get initial session
     const initializeAuth = async () => {
       try {
-        const session = await authHelpers.getSession();
+        const { data, error } = await supabase.auth.getSession();
+        if (error) throw error;
+        const session = data.session;
         setSession(session);
         setUser(session?.user || null);
         
@@ -55,7 +62,7 @@ export const AuthProvider = ({ children }) => {
     };
   }, []);
 
-  const fetchProfile = async (userId) => {
+  async function fetchProfile(userId) {
     try {
       const { data, error, status } = await supabase
         .from('profiles')
@@ -86,7 +93,7 @@ export const AuthProvider = ({ children }) => {
         full_name: authUser?.user_metadata?.full_name || authUser?.email || 'User',
         avatar_url: authUser?.user_metadata?.avatar_url || null,
         user_type: authUser?.user_metadata?.user_type || 'tourist'
-      };
+      }
 
       setProfile(fallbackProfile);
       return fallbackProfile;
@@ -155,7 +162,8 @@ export const AuthProvider = ({ children }) => {
 };
 
   const signOut = async () => {
-    await authHelpers.signOut();
+    const { error } = await supabase.auth.signOut();
+    if (error) throw error;
     router.push('/info/auth/login');
   };
 

@@ -29,11 +29,11 @@ function respond(body, status = 200) {
 async function getApplicationContext(client, userId) {
   const [userResult, profileResult, applicationResult, warningsResult, restriction] = await Promise.all([
     client.from('info_users')
-      .select('id, full_name, bio, city, country, email_verified, status, created_at')
+      .select('id, full_name, email, bio, city, country, email_verified, profile_image_url, status, created_at')
       .eq('id', userId)
       .maybeSingle(),
     client.from('profiles')
-      .select('full_name, bio, city, country')
+      .select('full_name, bio, city, country, profile_image_url, cover_photo_url')
       .eq('user_id', userId)
       .maybeSingle(),
     client.from('verification_applications')
@@ -74,14 +74,17 @@ async function getApplicationContext(client, userId) {
   })
   const isVerified = trust?.is_verified === true
   const staffManaged = isVerificationBlockedByStaff(trust, userId)
-  const canVerify = !isVerified && !staffManaged && areAccountVerificationChecksComplete(checks)
+  const canApply = !isVerified
+    && application?.status !== 'pending'
+    && areAccountVerificationChecksComplete(checks)
 
   return {
+    email: user.email,
     application,
     isVerified,
     autoPublishOverride: trust?.auto_publish_override === true,
     staffManaged,
-    canVerify,
+    canApply,
     accountAgeDays,
     checks,
   }
@@ -104,7 +107,7 @@ export async function GET(request) {
 
 export async function POST(request) {
   const session = getServerSession(request)
-  if (!session?.user_id) return respond({ success: false, message: 'Please sign in to verify your account.' }, 401)
+  if (!session?.user_id) return respond({ success: false, message: 'Please sign in to apply for account verification.' }, 401)
   const client = getAdminClient()
   if (!client) return respond({ success: false, message: 'Account verification is not configured.' }, 500)
 
@@ -112,58 +115,48 @@ export async function POST(request) {
   try {
     body = await request.json()
   } catch {
-    return respond({ success: false, message: 'An account verification action is required.' }, 400)
+    return respond({ success: false, message: 'A verification application is required.' }, 400)
   }
-  if (body?.action !== 'complete') {
-    return respond({ success: false, message: 'Choose a valid account verification action.' }, 400)
+  if (body?.action !== 'apply') {
+    return respond({ success: false, message: 'Choose a valid verification application action.' }, 400)
+  }
+  const reason = typeof body.reason === 'string' ? body.reason.trim() : ''
+  if (reason.length < 20 || reason.length > 1000) {
+    return respond({ success: false, message: 'Explain why you are applying in 20 to 1000 characters.' }, 400)
   }
 
   try {
-    let context = await getApplicationContext(client, session.user_id)
+    const context = await getApplicationContext(client, session.user_id)
     if (context.isVerified) {
-      return respond({
-        success: true,
-        isVerified: true,
-        autoPublishOverride: context.autoPublishOverride,
-        message: context.autoPublishOverride
-          ? 'Your account is verified and trusted auto-publishing is enabled for eligible posts.'
-          : 'Your account is verified, but trusted auto-publishing is not enabled.',
-      })
+      return respond({ success: false, message: 'Your account already has a verified badge.' }, 409)
     }
-    if (!context.canVerify) {
+    if (context.application?.status === 'pending') {
+      return respond({ success: false, message: 'Your verification application is already awaiting moderator review.' }, 409)
+    }
+    if (!context.canApply) {
       return respond({
         success: false,
-        message: context.staffManaged
-          ? 'A moderator has disabled automatic account verification for this account.'
-          : 'Complete every account check before verifying your account.',
+        message: 'Complete every account check before applying for a verified badge.',
         checks: context.checks,
       }, 403)
     }
 
-    const { data, error } = await client.rpc('complete_user_verification', {
-      p_user_id: session.user_id,
-    })
-    if (error) throw error
-    if (!data?.completed) {
-      context = await getApplicationContext(client, session.user_id)
-      return respond({
-        success: false,
-        message: context.staffManaged
-          ? 'A moderator has disabled automatic account verification for this account.'
-          : 'Your account no longer meets every verification check. Refresh the page to review the latest status.',
-        checks: context.checks,
-      }, context.canVerify ? 409 : 403)
+    const { data, error } = await client.from('verification_applications')
+      .insert({ user_id: session.user_id, reason })
+      .select('id, reason, status, submitted_at')
+      .single()
+    if (error?.code === '23505') {
+      return respond({ success: false, message: 'Your verification application is already awaiting moderator review.' }, 409)
     }
+    if (error) throw error
+
     return respond({
       success: true,
-      isVerified: data.isVerified === true,
-      autoPublishOverride: data.autoPublishOverride === true,
-      message: data.autoPublishOverride
-        ? 'Your account is verified and trusted auto-publishing is enabled for eligible posts.'
-        : 'Your account is verified. Trusted auto-publishing is not enabled for this account.',
+      application: data,
+      message: 'Your verified badge application has been submitted for moderator review.',
     })
   } catch (error) {
-    console.error('Automatic account verification failed:', error)
-    return respond({ success: false, message: 'Unable to verify your account.' }, 500)
+    console.error('Verification application submission failed:', error)
+    return respond({ success: false, message: 'Unable to submit your verification application.' }, 500)
   }
 }

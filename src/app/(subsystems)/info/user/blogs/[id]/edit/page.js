@@ -396,7 +396,7 @@ export default function EditBlogPage() {
                 disabled={Boolean(saving) || deleting}
                 className="usr-section-primary disabled:opacity-60"
               >
-                {saving === 'published' ? 'Submitting…' : <><Send className="h-4 w-4" />Submit for approval</>}
+                {saving === 'published' ? 'Submitting…' : <><Send className="h-4 w-4" />Submit</>}
               </button>
             )}
           </div>

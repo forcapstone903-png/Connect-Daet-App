@@ -13,6 +13,7 @@ import Reactions from './Reactions'
 import UserProfileLink from './UserProfileLink'
 import MentionText from './MentionText'
 import MentionsAutoSuggest from './MentionsAutoSuggest'
+import ReportFormDialog from './ReportFormDialog'
 import { useUserSession } from '@/lib/useUserSession'
 import { normalizeStaffRole } from '@/lib/staffRoles.mjs'
 
@@ -105,6 +106,7 @@ export default function Comments({
   const [editingCommentId, setEditingCommentId] = useState(null)
   const [editedCommentText, setEditedCommentText] = useState('')
   const [expandedReplyIds, setExpandedReplyIds] = useState({})
+  const [reportTarget, setReportTarget] = useState(null)
   const [focusedCommentId, setFocusedCommentId] = useState(null)
   const [reactionDetails, setReactionDetails] = useState(null)
   const [reactionDetailsLoading, setReactionDetailsLoading] = useState(false)
@@ -335,12 +337,13 @@ export default function Comments({
     }
   }
 
-  const handleReportComment = async (comment) => {
+  const handleReportComment = (comment) => {
     if (!userId || !comment?.id || comment.user_id === userId) return
+    setOpenMenuId(null)
+    setReportTarget(comment)
+  }
 
-    const reason = window.prompt('Why are you reporting this comment?', 'Inappropriate content')?.trim()
-    if (!reason) return
-
+  const submitCommentReport = async ({ reason, description }) => {
     try {
       const response = await fetch('/info/api/reports', {
         method: 'POST',
@@ -349,17 +352,17 @@ export default function Comments({
         body: JSON.stringify({
           reportType: 'comment',
           reason,
-          itemId: comment.id,
+          description,
+          itemId: reportTarget.id,
           itemTable: 'content_comments',
         }),
       })
       const result = await response.json()
       if (!response.ok || !result.success) throw new Error(result.message || 'Unable to submit this report.')
-      setOpenMenuId(null)
-      alert('Thanks. Your report was submitted for review.')
+      setReportTarget(null)
     } catch (error) {
       console.error('Comment report failed:', error)
-      alert('Unable to submit this report right now.')
+      throw error
     }
   }
 
@@ -1131,6 +1134,13 @@ export default function Comments({
             </div>
           </div>
         </div>
+      )}
+      {reportTarget && (
+        <ReportFormDialog
+          subject="comment"
+          onClose={() => setReportTarget(null)}
+          onSubmit={submitCommentReport}
+        />
       )}
     </div>
   )

@@ -59,6 +59,12 @@ function formatDate(value) {
   })
 }
 
+const closeReportForm = () => {
+  setReportTarget(null)
+  setReportReason('')
+  setReportDescription('')
+}
+
 function getStatusColor(status) {
   switch (status) {
     case 'locked':
@@ -180,7 +186,7 @@ export default function ThreadDetailPage() {
   const [showThreadMenu, setShowThreadMenu] = useState(false)
   const [pollNow, setPollNow] = useState(() => Date.now())
   const [reportTarget, setReportTarget] = useState(null)
-  const [reportReason, setReportReason] = useState('Spam or misleading content')
+  const [reportReason, setReportReason] = useState('')
   const [reportDescription, setReportDescription] = useState('')
   const [submittingReport, setSubmittingReport] = useState(false)
   const pollExpired = Boolean(poll?.ends_at && new Date(poll.ends_at).getTime() <= pollNow)
@@ -537,10 +543,10 @@ export default function ThreadDetailPage() {
 
   const submitReplyReport = async () => {
     if (!userId) {
-      alert('Please log in to submit a report.')
+      notifyToast('Please log in to submit a report.', 'warning')
       return
     }
-    if (!reportTarget || !reportReason || userId === reportTarget.user_id) return
+    if (!reportTarget || !reportReason.trim() || reportDescription.trim().length < 20 || userId === reportTarget.user_id) return
 
     setSubmittingReport(true)
     try {
@@ -559,12 +565,12 @@ export default function ThreadDetailPage() {
       const result = await response.json()
       if (!response.ok || !result.success) throw new Error(result.message || 'Unable to submit this report.')
       setReportTarget(null)
-      setReportReason('Spam or misleading content')
+      setReportReason('')
       setReportDescription('')
-      alert('Thank you. The content has been reported for review.')
+      notifyToast('Your report was submitted for review.', 'success')
     } catch (error) {
       console.error('Reply report submission failed:', error)
-      alert(error?.message || 'Unable to submit this report right now.')
+      notifyToast(error?.message || 'Unable to submit this report right now.', 'error')
     } finally {
       setSubmittingReport(false)
     }
@@ -916,10 +922,11 @@ export default function ThreadDetailPage() {
                 <h2 id="report-reply-title" className="text-base font-bold text-slate-900">Report {reportTarget.reportTable === 'forum_threads' ? 'discussion' : 'reply'}</h2>
                 <p className="mt-1 text-xs text-slate-500">Tell us why this content should be reviewed.</p>
               </div>
-              <button type="button" onClick={() => setReportTarget(null)} className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 text-slate-500 hover:bg-slate-200" aria-label="Close report dialog"><X className="h-4 w-4" /></button>
+              <button type="button" onClick={closeReportForm} className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-slate-100 text-slate-500 hover:bg-slate-200" aria-label="Close report dialog"><X className="h-4 w-4" /></button>
             </div>
             <label className="mt-4 block text-xs font-semibold text-slate-700">Reason
-              <select value={reportReason} onChange={(event) => setReportReason(event.target.value)} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-normal outline-none focus:border-sky-400">
+              <select value={reportReason} onChange={(event) => setReportReason(event.target.value)} required className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-normal outline-none focus:border-sky-400">
+                <option value="">Select a reason</option>
                 <option>Spam or misleading content</option>
                 <option>Harassment or bullying</option>
                 <option>Hate speech or discrimination</option>
@@ -928,12 +935,12 @@ export default function ThreadDetailPage() {
                 <option>Other</option>
               </select>
             </label>
-            <label className="mt-3 block text-xs font-semibold text-slate-700">Additional details <span className="font-normal text-slate-400">(optional)</span>
-              <textarea value={reportDescription} onChange={(event) => setReportDescription(event.target.value)} rows={3} maxLength={500} placeholder="Add context for the moderators..." className="mt-1 w-full resize-none rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal outline-none focus:border-sky-400" />
+            <label className="mt-3 block text-xs font-semibold text-slate-700">Explanation or evidence <span className="font-normal text-slate-400">(required, at least 20 characters)</span>
+              <textarea value={reportDescription} onChange={(event) => setReportDescription(event.target.value)} rows={4} required minLength={20} maxLength={2000} placeholder="Describe what happened and where to find the issue..." className="mt-1 w-full resize-none rounded-lg border border-slate-200 px-3 py-2 text-sm font-normal outline-none focus:border-sky-400" />
             </label>
             <div className="mt-4 flex justify-end gap-2">
-              <button type="button" onClick={() => setReportTarget(null)} className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-200">Cancel</button>
-              <button type="button" onClick={submitReplyReport} disabled={submittingReport} className="rounded-lg bg-red-600 px-3 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50">{submittingReport ? 'Submitting...' : 'Submit report'}</button>
+              <button type="button" onClick={closeReportForm} className="rounded-lg bg-slate-100 px-3 py-2 text-xs font-bold text-slate-600 hover:bg-slate-200">Cancel</button>
+              <button type="button" onClick={submitReplyReport} disabled={submittingReport || !reportReason.trim() || reportDescription.trim().length < 20} className="rounded-lg bg-red-600 px-3 py-2 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50">{submittingReport ? 'Submitting...' : 'Submit report'}</button>
             </div>
           </div>
         </div>
